@@ -254,13 +254,20 @@ const EDClient = (() => {
       if (data.code === 250) {
         const tempToken = data.token || "";
         Storage.setSession({ ...prevSession, token: tempToken });
-        const qcm = await fetch2faQuestion(tempToken);
-        return {
-          status: "2fa_required",
-          question: qcm.question,
-          propositions: qcm.propositions,
-          tempToken
-        };
+        try {
+          const qcm = await fetch2faQuestion(tempToken);
+          return {
+            status: "2fa_required",
+            question: qcm.question,
+            propositions: qcm.propositions,
+            tempToken
+          };
+        } catch (qcmErr) {
+          return {
+            status: "error",
+            message: qcmErr?.message || "Erreur chargement question 2FA"
+          };
+        }
       }
 
       if (data.code !== 200 || !data.data?.accounts?.length) {
@@ -313,7 +320,7 @@ const EDClient = (() => {
   /**
    * Запрос вопроса QCM для двухфакторной аутентификации (2FA)
    */
-  async function fetch2faQuestion(tempToken) {
+  aasync function fetch2faQuestion(tempToken) {
     const url = `${BASE_URL}/connexion/doubleauth.awp?verbe=get&v=${API_VER}`;
     const res = await rawRequest({
       url,
@@ -321,17 +328,27 @@ const EDClient = (() => {
       headers: {
         "User-Agent": USER_AGENT,
         "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+        "Accept": "application/json, text/plain, */*",
         "X-Token": tempToken
       },
       body: "data=" + encodeURIComponent(JSON.stringify({}))
     });
 
-    const raw = res.data?.data || {};
+    const body = res.data || {};
+    if (body.code && body.code !== 200) {
+      throw new Error(`[2FA get code ${body.code}] ${body.message || "Erreur doubleauth"}`);
+    }
+
+    const raw = body.data || {};
     const question = decodeBase64Utf8(raw.question || "");
     const propositions = (raw.propositions || []).map(p => ({
       raw: p,
       label: decodeBase64Utf8(p)
     }));
+
+    if (!question && propositions.length === 0) {
+      throw new Error(`2FA vide: ${JSON.stringify(body).slice(0, 180)}`);
+    }
 
     return { question, propositions };
   }
