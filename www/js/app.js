@@ -165,46 +165,56 @@
     btn.disabled = true;
     btn.textContent = "Connexion...";
 
-    const res = await EDClient.login(username, password, false);
+    try {
+      const loginPromise = EDClient.login(username, password, false);
+      const timeoutPromise = new Promise((_, reject) =>
+        setTimeout(() => reject(new Error("Délai dépassé (timeout 15s)")), 15000)
+      );
 
-    btn.disabled = false;
-    btn.textContent = "Se connecter";
+      const res = await Promise.race([loginPromise, timeoutPromise]);
 
-    if (res.status === "ok") {
-      state.pendingLoginCreds = null;
-      showAppShell(res.account);
-      await runFullSync(true);
-      return;
+      if (res.status === "ok") {
+        state.pendingLoginCreds = null;
+        showAppShell(res.account);
+        await runFullSync(true);
+        return;
+      }
+
+      if (res.status === "2fa_required") {
+        state.pendingLoginCreds = { username, password };
+        document.getElementById("login-form").classList.add("hidden");
+        const twoFaBox = document.getElementById("twofa-box");
+        twoFaBox.classList.remove("hidden");
+
+        const qEl = document.getElementById("twofa-question");
+        const optionsWrap = document.getElementById("twofa-options");
+        optionsWrap.innerHTML = "";
+
+        const props = Array.isArray(res.propositions) ? res.propositions : [];
+        qEl.textContent = res.question || `QCM (${props.length} options)`;
+
+        props.forEach((prop, i) => {
+          const label = typeof prop === "string" ? prop : (prop?.label ?? JSON.stringify(prop));
+          const rawVal = typeof prop === "string" ? prop : (prop?.raw ?? prop);
+          const optBtn = document.createElement("button");
+          optBtn.type = "button";
+          optBtn.className = "twofa-option-btn";
+          optBtn.textContent = label || `Option ${i + 1}`;
+          optBtn.addEventListener("click", () => handle2faChoice(rawVal));
+          optionsWrap.appendChild(optBtn);
+        });
+        return;
+      }
+
+      errorBox.textContent = res.message || "Échec de la connexion.";
+      errorBox.classList.remove("hidden");
+    } catch (err) {
+      errorBox.textContent = err?.message || "Erreur de connexion.";
+      errorBox.classList.remove("hidden");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Se connecter";
     }
-
-    if (res.status === "2fa_required") {
-      state.pendingLoginCreds = { username, password };
-      document.getElementById("login-form").classList.add("hidden");
-      const twoFaBox = document.getElementById("twofa-box");
-      twoFaBox.classList.remove("hidden");
-
-      const qEl = document.getElementById("twofa-question");
-      const optionsWrap = document.getElementById("twofa-options");
-      optionsWrap.innerHTML = "";
-
-      const props = Array.isArray(res.propositions) ? res.propositions : [];
-      qEl.textContent = res.question || `QCM (${props.length} options)`;
-
-      props.forEach((prop, i) => {
-        const label = typeof prop === "string" ? prop : (prop?.label ?? JSON.stringify(prop));
-        const rawVal = typeof prop === "string" ? prop : (prop?.raw ?? prop);
-        const optBtn = document.createElement("button");
-        optBtn.type = "button";
-        optBtn.className = "twofa-option-btn";
-        optBtn.textContent = label || `Option ${i + 1}`;
-        optBtn.addEventListener("click", () => handle2faChoice(rawVal));
-        optionsWrap.appendChild(optBtn);
-      });
-      return;
-    }
-
-    errorBox.textContent = res.message || "Échec de la connexion.";
-    errorBox.classList.remove("hidden");
   }
 
   async function handle2faChoice(rawChoiceBase64) {
