@@ -320,7 +320,7 @@ const EDClient = (() => {
   /**
    * Запрос вопроса QCM для двухфакторной аутентификации (2FA)
    */
-  aasync function fetch2faQuestion(tempToken) {
+  async function fetch2faQuestion(tempToken) {
     const url = `${BASE_URL}/connexion/doubleauth.awp?verbe=get&v=${API_VER}`;
     const res = await rawRequest({
       url,
