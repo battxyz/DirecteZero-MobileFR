@@ -17,6 +17,14 @@ const EDClient = (() => {
     "test ", "partiel", "dst"
   ];
 
+  function encodeEdPassword(password) {
+    // Аналог urllib.parse.quote(password, safe="!*'()") для UTF-8
+    return encodeURIComponent(password).replace(
+      /[!'()*]/g,
+      c => "%" + c.charCodeAt(0).toString(16).toUpperCase()
+    );
+  }
+
   function decodeBase64Utf8(b64) {
     if (!b64) return "";
     try {
@@ -125,41 +133,42 @@ const EDClient = (() => {
    * Шаг 1: Получение GTK токена и куки перед логином
    */
   async function fetchGtkHandshake() {
-  const url = `${BASE_URL}/login.awp?gtk=1&v=${API_VER}`;
-  const res = await rawRequest({
-    url,
-    method: "POST",
-    headers: {
-      "User-Agent": USER_AGENT,
-      "Content-Type": "application/x-www-form-urlencoded",
-      "Accept": "application/json, text/plain, */*"
-    },
-    body: "data={}"
-  });
+    const url = `${BASE_URL}/login.awp?gtk=1&v=${API_VER}`;
+    const res = await rawRequest({
+      url,
+      method: "POST",
+      headers: {
+        "User-Agent": USER_AGENT,
+        "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+        "Accept": "application/json, text/plain, */*"
+      },
+      body: "data={}"
+    });
 
-  let gtkToken = "";
-  let cookieHeader = "";
+    let gtkToken = "";
+    let cookieHeader = "";
 
-  for (const [k, v] of Object.entries(res.headers || {})) {
-    if (k.toLowerCase() === "x-gtk") {
-      gtkToken = Array.isArray(v) ? v[0] : String(v);
-    }
-    if (k.toLowerCase() === "set-cookie") {
-      const rawCookie = Array.isArray(v) ? v.join("; ") : String(v);
-      const match = rawCookie.match(/GTK=([^;,\s]+)/i);
-      if (match) {
-        cookieHeader = `GTK=${match[1]}`;
-        if (!gtkToken) gtkToken = match[1];
+    for (const [k, v] of Object.entries(res.headers || {})) {
+      if (k.toLowerCase() === "x-gtk") {
+        gtkToken = Array.isArray(v) ? v[0] : String(v);
+      }
+      if (k.toLowerCase() === "set-cookie") {
+        const rawCookie = Array.isArray(v) ? v.join("; ") : String(v);
+        const match = rawCookie.match(/GTK=([^;,\s]+)/i);
+        if (match) {
+          cookieHeader = `GTK=${match[1]}`;
+          if (!gtkToken) gtkToken = match[1];
+        }
       }
     }
+
+    if (!gtkToken && res.data && typeof res.data === "object") {
+      gtkToken = res.data.gtk || res.data.GTK || res.data.token || "";
+    }
+
+    return { gtkToken, cookieHeader };
   }
 
-  if (!gtkToken && res.data && typeof res.data === "object") {
-    gtkToken = res.data.gtk || res.data.GTK || res.data.token || "";
-  }
-
-  return { gtkToken, cookieHeader };
-}
   /**
    * Выполняет авторизованный POST запрос к API ED с авто-перелогином при коде 520/525
    */
@@ -173,7 +182,7 @@ const EDClient = (() => {
 
     const headers = {
       "User-Agent": USER_AGENT,
-      "Content-Type": "application/x-www-form-urlencoded",
+      "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
       "Accept": "application/json, text/plain, */*",
       ...extraHeaders
     };
@@ -211,12 +220,12 @@ const EDClient = (() => {
    */
   async function login(username, password, isSilentRelogin = false) {
     try {
-      const { gtkToken, cookieHeader } = await fetchGtkHandshake();
+      const { gtkToken } = await fetchGtkHandshake();
       const prevSession = Storage.getSession() || {};
 
       const payload = {
         identifiant: username.trim(),
-        motdepasse: password,
+        motdepasse: encodeEdPassword(password),
         isReLogin: false,
         uuid: prevSession.deviceUuid || ""
       };
@@ -228,14 +237,16 @@ const EDClient = (() => {
 
       const headers = {
         "User-Agent": USER_AGENT,
-        "Content-Type": "application/x-www-form-urlencoded",
+        "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
         "Accept": "application/json, text/plain, */*"
       };
-      if (gtkToken) headers["X-GTK"] = gtkToken;
-      if (cookieHeader) headers["Cookie"] = cookieHeader;
+      if (gtkToken) {
+        headers["X-Gtk"] = gtkToken;
+        headers["X-GTK"] = gtkToken;
+      }
 
       const url = `${BASE_URL}/login.awp?v=${API_VER}`;
-      const body = "data=" + encodeURIComponent(JSON.stringify(payload));
+      const body = "data=" + JSON.stringify(payload);
       const res = await rawRequest({ url, method: "POST", headers, body });
       const data = res.data || {};
 
@@ -309,7 +320,7 @@ const EDClient = (() => {
       method: "POST",
       headers: {
         "User-Agent": USER_AGENT,
-        "Content-Type": "application/x-www-form-urlencoded",
+        "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
         "X-Token": tempToken
       },
       body: "data=" + encodeURIComponent(JSON.stringify({}))
@@ -336,7 +347,7 @@ const EDClient = (() => {
       method: "POST",
       headers: {
         "User-Agent": USER_AGENT,
-        "Content-Type": "application/x-www-form-urlencoded",
+        "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
         "X-Token": prevSession.token || ""
       },
       body: "data=" + encodeURIComponent(JSON.stringify({ choix: rawChoiceBase64 }))
@@ -582,7 +593,7 @@ const EDClient = (() => {
       method: "POST",
       headers: {
         "User-Agent": USER_AGENT,
-        "Content-Type": "application/x-www-form-urlencoded",
+        "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
         "X-Token": session.token || ""
       },
       body: "data=" + encodeURIComponent(JSON.stringify({ forceDownload: 0 })),
