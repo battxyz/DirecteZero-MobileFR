@@ -125,37 +125,41 @@ const EDClient = (() => {
    * Шаг 1: Получение GTK токена и куки перед логином
    */
   async function fetchGtkHandshake() {
-    const url = `${BASE_URL}/login.awp?gtk=1&v=${API_VER}`;
-    const res = await rawRequest({
-      url,
-      method: "GET",
-      headers: {
-        "User-Agent": USER_AGENT,
-        "Accept": "application/json, text/plain, */*"
-      }
-    });
+  const url = `${BASE_URL}/login.awp?gtk=1&v=${API_VER}`;
+  const res = await rawRequest({
+    url,
+    method: "POST",
+    headers: {
+      "User-Agent": USER_AGENT,
+      "Content-Type": "application/x-www-form-urlencoded",
+      "Accept": "application/json, text/plain, */*"
+    },
+    body: "data={}"
+  });
 
-    let gtkToken = "";
-    let cookieHeader = "";
+  let gtkToken = "";
+  let cookieHeader = "";
 
-    // Ищем X-GTK в заголовках ответа
-    for (const [k, v] of Object.entries(res.headers || {})) {
-      if (k.toLowerCase() === "x-gtk") {
-        gtkToken = Array.isArray(v) ? v[0] : String(v);
-      }
-      if (k.toLowerCase() === "set-cookie") {
-        const rawCookie = Array.isArray(v) ? v.join("; ") : String(v);
-        const match = rawCookie.match(/GTK=([^;,\s]+)/i);
-        if (match) {
-          cookieHeader = `GTK=${match[1]}`;
-          if (!gtkToken) gtkToken = match[1];
-        }
+  for (const [k, v] of Object.entries(res.headers || {})) {
+    if (k.toLowerCase() === "x-gtk") {
+      gtkToken = Array.isArray(v) ? v[0] : String(v);
+    }
+    if (k.toLowerCase() === "set-cookie") {
+      const rawCookie = Array.isArray(v) ? v.join("; ") : String(v);
+      const match = rawCookie.match(/GTK=([^;,\s]+)/i);
+      if (match) {
+        cookieHeader = `GTK=${match[1]}`;
+        if (!gtkToken) gtkToken = match[1];
       }
     }
-
-    return { gtkToken, cookieHeader };
   }
 
+  if (!gtkToken && res.data && typeof res.data === "object") {
+    gtkToken = res.data.gtk || res.data.GTK || res.data.token || "";
+  }
+
+  return { gtkToken, cookieHeader };
+}
   /**
    * Выполняет авторизованный POST запрос к API ED с авто-перелогином при коде 520/525
    */
