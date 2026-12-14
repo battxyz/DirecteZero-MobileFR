@@ -23,12 +23,12 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-        with:
-          api-level: 34
-          build-tools: '34.0.0'
-          cmdline-tools: '12.0'
+      - name: Setup Android SDK packages
+    run: |
+      SDK_DIR="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+      echo "Using SDK at: $SDK_DIR"
+      yes | sdkmanager --sdk_root="$SDK_DIR" --licenses >/dev/null || true
+      sdkmanager --sdk_root="$SDK_DIR" "platform-tools" "platforms;android-34" "build-tools;34.0.0"
 
       - name: Install Capacitor & Generate Android Project
         run: |
