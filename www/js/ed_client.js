@@ -255,7 +255,7 @@ const EDClient = (() => {
       if (data.code !== 200 || !data.data?.accounts?.length) {
         return {
           status: "error",
-          message: data.message || `Erreur de connexion (code ${data.code || "?"})`
+          message: `[code ${data.code ?? "?"} / http ${res.status}] ${data.message || "Erreur inconnue"}`
         };
       }
 
