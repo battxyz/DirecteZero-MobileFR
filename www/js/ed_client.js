@@ -69,6 +69,18 @@ const EDClient = (() => {
     return DS_KEYWORDS.some(kw => combined.includes(kw));
   }
 
+  function extractTokenFromResponse(data, respHeaders) {
+    if (data?.token) return String(data.token);
+    if (!respHeaders) return "";
+    for (const [k, v] of Object.entries(respHeaders)) {
+      const lk = k.toLowerCase();
+      if (lk === "x-token" || lk === "2fa-token") {
+        return Array.isArray(v) ? String(v[0] || "") : String(v || "");
+      }
+    }
+    return "";
+  }
+
   /**
    * Универсальный HTTP-запрос (через нативный CapacitorHttp в APK или fetch в браузере)
    */
@@ -249,10 +261,11 @@ const EDClient = (() => {
       const body = "data=" + JSON.stringify(payload);
       const res = await rawRequest({ url, method: "POST", headers, body });
       const data = res.data || {};
+      const respToken = extractTokenFromResponse(data, res.headers);
 
       // Код 250 = Требуется проверка безопасности (QCM 2FA)
       if (data.code === 250) {
-        const tempToken = data.token || "";
+        const tempToken = respToken || prevSession.token || "";
         Storage.setSession({ ...prevSession, token: tempToken });
         try {
           const qcm = await fetch2faQuestion(tempToken);
@@ -300,7 +313,7 @@ const EDClient = (() => {
       Storage.setAccount(cleanAccount);
       Storage.setSession({
         ...prevSession,
-        token: data.token || "",
+        token: respToken || prevSession.token || "",
         twoFaToken: data["2FA-Token"] || prevSession.twoFaToken || ""
       });
 
