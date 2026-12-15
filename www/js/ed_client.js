@@ -188,57 +188,11 @@ const EDClient = (() => {
     if (!gtkToken && res.data && typeof res.data === "object") {
       gtkToken = res.data.gtk || res.data.GTK || res.data.token || "";
     }
-    if (gtkToken && !cookieJar.GTK) {
-      cookieJar.GTK = gtkToken;
-    }
 
     activeAuthContext = { gtkToken, cookies: cookieJar };
     return activeAuthContext;
   }
 
-  /**
-   * Выполняет авторизованный POST запрос к API ED с авто-перелогином при коде 520/525
-   */
-  async function apiPost(endpoint, payloadObj = {}, extraHeaders = {}, allowRelogin = true) {
-    const session = Storage.getSession();
-    const token = session?.token || "";
-    const twoFaToken = session?.twoFaToken || "";
-
-    const url = `${BASE_URL}${endpoint}${endpoint.includes("?") ? "&" : "?"}verbe=get&v=${API_VER}`;
-    const body = "data=" + encodeURIComponent(JSON.stringify(payloadObj));
-
-    const headers = {
-      "User-Agent": USER_AGENT,
-      "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
-      "Accept": "application/json, text/plain, */*",
-      ...extraHeaders
-    };
-    if (token) headers["X-Token"] = token;
-    if (twoFaToken) headers["2FA-Token"] = twoFaToken;
-
-    const res = await rawRequest({ url, method: "POST", headers, body });
-    const data = res.data || {};
-
-    if (data.token) {
-      Storage.setSession({ ...(Storage.getSession() || {}), token: data.token });
-    }
-
-    if ((data.code === 520 || data.code === 525) && allowRelogin) {
-      const creds = Storage.getCredentials();
-      if (creds) {
-        const reloginRes = await login(creds.username, creds.password, true);
-        if (reloginRes.status === "ok") {
-          return apiPost(endpoint, payloadObj, extraHeaders, false);
-        }
-      }
-    }
-
-    return data;
-  }
-
-  /**
-   * Вход в аккаунт ÉcoleDirecte
-   */
   async function login(username, password, isSilentRelogin = false) {
     try {
       const authCtx = await fetchGtkHandshake();
@@ -262,11 +216,11 @@ const EDClient = (() => {
       };
       if (authCtx.gtkToken) {
         headers["X-Gtk"] = authCtx.gtkToken;
-        headers["X-GTK"] = authCtx.gtkToken;
       }
-      const cookieStr = buildCookieHeader(authCtx.cookies);
-      if (cookieStr) {
-        headers["Cookie"] = cookieStr;
+      // На Android CapacitorHttp сам ведёт CookieJar; ручной Cookie ставим только в браузере
+      if (!window.Capacitor?.Plugins?.CapacitorHttp) {
+        const cookieStr = buildCookieHeader(authCtx.cookies);
+        if (cookieStr) headers["Cookie"] = cookieStr;
       }
 
       const url = `${BASE_URL}/login.awp?v=${API_VER}`;
@@ -279,8 +233,14 @@ const EDClient = (() => {
 
       // Код 250 = Требуется проверка безопасности (QCM 2FA)
       if (data.code === 250) {
-        const tempToken = respToken || prevSession.token || "";
-        Storage.setSession({ ...prevSession, token: tempToken });
+        const tempToken = respToken;
+        if (!tempToken) {
+          return {
+            status: "error",
+            message: `250 без токена! headers=${Object.keys(res.headers || {}).join(",")}`
+          };
+        }
+        Storage.setSession({ ...prevSession, token: tempToken, twoFaToken: "" });
         const qcm = await fetch2faQuestion(tempToken);
         return {
           status: "2fa_required",
@@ -335,9 +295,6 @@ const EDClient = (() => {
     }
   }
 
-  /**
-   * Запрос вопроса QCM для двухфакторной аутентификации (2FA)
-   */
   async function fetch2faQuestion(tempToken) {
     const url = `${BASE_URL}/connexion/doubleauth.awp?verbe=get&v=${API_VER}`;
     const headers = {
@@ -346,13 +303,9 @@ const EDClient = (() => {
       "Accept": "application/json, text/plain, */*",
       "X-Token": tempToken
     };
-    if (activeAuthContext.gtkToken) {
-      headers["X-Gtk"] = activeAuthContext.gtkToken;
-      headers["X-GTK"] = activeAuthContext.gtkToken;
-    }
-    const cookieStr = buildCookieHeader(activeAuthContext.cookies);
-    if (cookieStr) {
-      headers["Cookie"] = cookieStr;
+    if (!window.Capacitor?.Plugins?.CapacitorHttp) {
+      const cookieStr = buildCookieHeader(activeAuthContext.cookies);
+      if (cookieStr) headers["Cookie"] = cookieStr;
     }
 
     const res = await rawRequest({
@@ -361,17 +314,16 @@ const EDClient = (() => {
       headers,
       body: "data=" + encodeURIComponent(JSON.stringify({}))
     });
-    mergeCookiesFromHeaders(res.headers, activeAuthContext.cookies);
 
     const body = res.data || {};
     if (body.code && body.code !== 200) {
-      throw new Error(`[2FA get code ${body.code}] ${body.message || "Erreur doubleauth"}`);
+      throw new Error(
+        `[2FA get code ${body.code}] ${body.message || "Erreur"} (tok:${tempToken.slice(0, 8)}... len:${tempToken.length})`
+      );
     }
 
-    const freshToken = extractTokenFromResponse(body, res.headers);
-    if (freshToken) {
-      Storage.setSession({ ...(Storage.getSession() || {}), token: freshToken });
-    }
+    const freshToken = extractTokenFromResponse(body, res.headers) || tempToken;
+    Storage.setSession({ ...(Storage.getSession() || {}), token: freshToken });
 
     const raw = body.data || {};
     const question = decodeBase64Utf8(raw.question || "");
@@ -387,9 +339,6 @@ const EDClient = (() => {
     return { question, propositions };
   }
 
-  /**
-   * Отправка ответа на вопрос 2FA и повторный вход с полученными cn/cv
-   */
   async function submit2faAnswer(rawChoiceBase64, username, password) {
     const prevSession = Storage.getSession() || {};
     const url = `${BASE_URL}/connexion/doubleauth.awp?verbe=post&v=${API_VER}`;
@@ -399,13 +348,9 @@ const EDClient = (() => {
       "Accept": "application/json, text/plain, */*",
       "X-Token": prevSession.token || ""
     };
-    if (activeAuthContext.gtkToken) {
-      headers["X-Gtk"] = activeAuthContext.gtkToken;
-      headers["X-GTK"] = activeAuthContext.gtkToken;
-    }
-    const cookieStr = buildCookieHeader(activeAuthContext.cookies);
-    if (cookieStr) {
-      headers["Cookie"] = cookieStr;
+    if (!window.Capacitor?.Plugins?.CapacitorHttp) {
+      const cookieStr = buildCookieHeader(activeAuthContext.cookies);
+      if (cookieStr) headers["Cookie"] = cookieStr;
     }
 
     const res = await rawRequest({
@@ -419,7 +364,7 @@ const EDClient = (() => {
     if (data.code !== 200 || !data.data?.cn || !data.data?.cv) {
       return {
         status: "error",
-        message: data.message || "Réponse incorrecte à la question de sécurité."
+        message: `[2FA post code ${data.code ?? "?"}] ${data.message || "Réponse incorrecte."}`
       };
     }
 
@@ -432,7 +377,6 @@ const EDClient = (() => {
 
     return login(username, password, false);
   }
-
   /**
    * Загрузка и парсинг оценок и триместров
    */
