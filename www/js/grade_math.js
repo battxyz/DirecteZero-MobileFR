@@ -1,6 +1,6 @@
 /**
  * DirecteZero Mobile — Математика оценок
- * Поддержка: Collège (6e-3e), Seconde, Première, Terminale + режимы весов ED / Bac
+ * Поддержка: Collège (6e-3e), Seconde, Première, Terminale (всегда с весами Bac)
  */
 
 const GradeMath = (() => {
@@ -155,20 +155,20 @@ const GradeMath = (() => {
   }
 
   /**
-   * Возвращает коэффициент предмета с учётом выбранного режима ('ed' или 'bac')
+   * Возвращает коэффициент предмета по системе Bac (для 1ère и Terminale) или ED (для Collège/2nde)
    */
-  function getEffectiveSubjectCoef(subject, levelInfo, weightMode = "ed", isSpe = false) {
+  function getEffectiveSubjectCoef(subject, levelInfo, isSpe = false) {
     const apiCoef = parseNumber(subject.coef ?? subject.discipline_coef);
     const validApiCoef = apiCoef !== null && apiCoef > 0 ? apiCoef : 1;
 
-    if (weightMode !== "bac" || !levelInfo || !levelInfo.hasSpe) {
+    if (!levelInfo || !levelInfo.hasSpe) {
       return validApiCoef;
     }
 
     const nameNorm = normalizeText(subject.name || subject.discipline || "");
 
     if (levelInfo.level === "premiere") {
-      if (isSpe) return 8;
+      if (isSpe) return 7;
       if (nameNorm.includes("francais")) return 5;
       if (nameNorm.includes("emc") || nameNorm.includes("moral et civique")) return 1;
       return 3;
@@ -242,10 +242,8 @@ const GradeMath = (() => {
    */
   function computePeriodSummary(subjects = [], grades = [], options = {}) {
     const levelInfo = detectSchoolLevel(options.className, options.classCode);
-    const weightMode = options.weightMode || "ed";
     const customSpeCodes = options.customSpeCodes || [];
 
-    // Собираем предметы из disciplines (с индексом по code и нормализованному имени, чтобы избежать дублей)
     const subjectMap = new Map();
     const codeToCanonicalKey = new Map();
     const normNameToCanonicalKey = new Map();
@@ -277,7 +275,6 @@ const GradeMath = (() => {
       if (normName) normNameToCanonicalKey.set(normName, canonicalKey);
     }
 
-    // Привязываем оценки к существующим предметам по code ИЛИ по нормализованному названию
     const gradesByCanonicalKey = new Map();
     for (const g of grades) {
       const gCode = String(g.subjectCode || g.codeMatiere || "");
@@ -323,13 +320,11 @@ const GradeMath = (() => {
       const subjGrades = gradesByCanonicalKey.get(canonicalKey) || [];
       const countableGrades = subjGrades.filter(isGradeCountable);
 
-      // Считаем по реальным оценкам; берём apiStudentAvg только если есть хотя бы одна оценка или явная средняя в ED
       let computedAvg = computeSubjectAverage(subjGrades);
       if (computedAvg === null && subj.apiStudentAvg !== null) {
         computedAvg = subj.apiStudentAvg;
       }
 
-      // Средняя класса по предмету
       let classAvg = subj.apiClassAvg;
       if (classAvg === null && countableGrades.length > 0) {
         let cSum = 0, cCoef = 0;
@@ -346,7 +341,7 @@ const GradeMath = (() => {
       }
 
       const isSpe = isSubjectSpe(subj, levelInfo, customSpeCodes);
-      const effectiveCoef = getEffectiveSubjectCoef(subj, levelInfo, weightMode, isSpe);
+      const effectiveCoef = getEffectiveSubjectCoef(subj, levelInfo, isSpe);
 
       if (computedAvg !== null) {
         genWeightedSum += computedAvg * effectiveCoef;
@@ -362,7 +357,6 @@ const GradeMath = (() => {
           }
         }
 
-        // Учитываем среднюю класса в общей сводке только для активных предметов, где уже есть оценки
         if (classAvg !== null) {
           classWeightedSum += classAvg * effectiveCoef;
           classCoefSum += effectiveCoef;
@@ -396,7 +390,6 @@ const GradeMath = (() => {
 
     return {
       levelInfo,
-      weightMode,
       generalAverage,
       classGeneralAverage,
       generalDiff: (generalAverage !== null && classGeneralAverage !== null)
