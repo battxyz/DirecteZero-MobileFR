@@ -453,10 +453,35 @@ const EDClient = (() => {
     const rawPeriods = data.data.periodes || [];
     const rawGrades = data.data.notes || [];
 
-    const periods = rawPeriods.map(p => {
+    // Убираем промежуточные выписки "Relevé"
+    const cleanRawPeriods = rawPeriods.filter(p => {
+      const title = String(p.periode || p.libelle || "").trim();
+      const code = String(p.codePeriode || "");
+      if (p.releve === true) return false;
+      if (/relev[ée]/i.test(title)) return false;
+      if (/R\d+$/i.test(code)) return false;
+      return true;
+    });
+
+    const periods = cleanRawPeriods.map(p => {
       const disciplines = p.ensembleMatieres?.disciplines || [];
+      const seenNames = new Set();
+
       const subjects = disciplines
-        .filter(d => !d.sousMatiere)
+        .filter(d => {
+          // Отсекаем подпредметы и заголовки-группы (SPECIALITES, TRONC COMMUN)
+          if (d.sousMatiere) return false;
+          if (d.groupeMatiere === true) return false;
+          const upName = String(d.discipline || "").trim().toUpperCase();
+          if (upName === "SPECIALITES" || upName === "SPÉCIALITÉS" || upName === "TRONC COMMUN") {
+            return false;
+          }
+          if (!d.codeMatiere && upName) return false;
+          // Убираем дубликаты одного и того же предмета в периоде
+          if (seenNames.has(upName)) return false;
+          seenNames.add(upName);
+          return true;
+        })
         .map(d => ({
           code: String(d.codeMatiere || d.id || d.discipline),
           name: d.discipline || d.codeMatiere || "",
