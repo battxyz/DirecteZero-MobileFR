@@ -273,19 +273,36 @@
 
   function pickDefaultPeriod() {
     const periods = state.gradesData?.periods || [];
+    const allGrades = state.gradesData?.grades || [];
     if (!periods.length) return;
+
     const settings = Storage.getSettings();
-    if (settings.selectedPeriodCode && periods.some(p => p.code === settings.selectedPeriodCode)) {
+    if (
+      settings.selectedPeriodCode &&
+      periods.some(p => p.code === settings.selectedPeriodCode)
+    ) {
       state.selectedPeriodCode = settings.selectedPeriodCode;
       return;
     }
-    // Исключаем годовой период ("Année" / код A003), если есть конкретные триместры/семестры
+
+    // Исключаем годовой период ("Année" / A003)
     const realTerms = periods.filter(
       p => !/ann[ée]e/i.test(p.name || "") && p.code !== "A003"
     );
     const pool = realTerms.length ? realTerms : periods;
+
+    // 1. Берём последний период, в котором реально есть оценки
+    const termsWithGrades = pool.filter(p =>
+      allGrades.some(g => g.periodCode === p.code)
+    );
+    if (termsWithGrades.length > 0) {
+      state.selectedPeriodCode = termsWithGrades[termsWithGrades.length - 1].code;
+      return;
+    }
+
+    // 2. Иначе первый открытый семестр/триместр
     const openPeriods = pool.filter(p => !p.isClosed);
-    const chosen = openPeriods.length ? openPeriods[openPeriods.length - 1] : pool[pool.length - 1];
+    const chosen = openPeriods.length ? openPeriods[0] : pool[0];
     state.selectedPeriodCode = chosen.code;
   }
 
