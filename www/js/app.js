@@ -279,9 +279,13 @@
       state.selectedPeriodCode = settings.selectedPeriodCode;
       return;
     }
-    // Берём последний открытый период (или самый последний в списке)
-    const openPeriods = periods.filter(p => !p.isClosed);
-    const chosen = openPeriods.length ? openPeriods[openPeriods.length - 1] : periods[periods.length - 1];
+    // Исключаем годовой период ("Année" / код A003), если есть конкретные триместры/семестры
+    const realTerms = periods.filter(
+      p => !/ann[ée]e/i.test(p.name || "") && p.code !== "A003"
+    );
+    const pool = realTerms.length ? realTerms : periods;
+    const openPeriods = pool.filter(p => !p.isClosed);
+    const chosen = openPeriods.length ? openPeriods[openPeriods.length - 1] : pool[pool.length - 1];
     state.selectedPeriodCode = chosen.code;
   }
 
@@ -291,7 +295,11 @@
     const period = periods.find(p => p.code === state.selectedPeriodCode) || periods[0];
     if (!period) return { period: null, subjects: [], grades: [] };
 
-    const periodGrades = allGrades.filter(g => g.periodCode === period.code);
+    const isAnnual = /ann[ée]e/i.test(period.name || "") || period.code === "A003";
+    const periodGrades = isAnnual
+      ? allGrades
+      : allGrades.filter(g => g.periodCode === period.code);
+
     return {
       period,
       subjects: period.subjects || [],
@@ -342,7 +350,12 @@
       dsBanner.classList.remove("hidden");
       document.getElementById("home-ds-countdown").textContent =
         diffDays === 0 ? "Aujourd'hui !" : diffDays === 1 ? "Demain" : `Dans ${diffDays} j.`;
-      document.getElementById("home-ds-title").textContent = `${next.subject} — ${next.title}`;
+
+      const cleanTitle =
+        next.title && next.title.trim().toLowerCase() !== next.subject.trim().toLowerCase()
+          ? `${next.subject} — ${next.title}`
+          : next.subject;
+      document.getElementById("home-ds-title").textContent = cleanTitle;
       document.getElementById("home-ds-date").textContent = formatDateFr(next.date, true);
     } else {
       dsBanner.classList.add("hidden");
@@ -815,14 +828,16 @@
     }
     const todayIso = toIsoDate(new Date());
     if (!state.ttSelectedDate) {
-      // Если сегодня воскресенье — выбираем понедельник
       const dayOfWeek = new Date().getDay();
       state.ttSelectedDate = dayOfWeek === 0 ? state.ttWeekMonday : todayIso;
     }
 
     const saturdayIso = addDaysIso(state.ttWeekMonday, 5);
-    document.getElementById("tt-week-label").textContent =
-      `Semaine du ${formatDateFr(state.ttWeekMonday)} au ${formatDateFr(saturdayIso)}`;
+    const weekLabelEl = document.getElementById("tt-today-btn");
+    if (weekLabelEl) {
+      weekLabelEl.textContent =
+        `Semaine du ${formatDateFr(state.ttWeekMonday)} au ${formatDateFr(saturdayIso)}`;
+    }
 
     // Лента 6 дней (Пн – Сб)
     const dayNames = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam"];
