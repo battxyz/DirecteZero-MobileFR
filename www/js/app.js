@@ -509,18 +509,13 @@
     const opts = getMathOptions();
     const summary = GradeMath.computePeriodSummary(subjects, grades, opts);
 
-    // Показываем переключатель ED/Bac и подсказку SPÉ только для 1ère и Terminale
+    // Скрываем ненужный переключатель ED/Bac (всегда считаем по весам Bac)
     const weightWrap = document.getElementById("weight-mode-wrap");
+    if (weightWrap) weightWrap.classList.add("hidden");
+
     const speHint = document.getElementById("spe-hint-text");
-    if (summary.levelInfo.hasSpe) {
-      weightWrap.classList.remove("hidden");
-      speHint.classList.remove("hidden");
-      weightWrap.querySelectorAll(".seg-btn").forEach(b => {
-        b.classList.toggle("active", b.dataset.weight === opts.weightMode);
-      });
-    } else {
-      weightWrap.classList.add("hidden");
-      speHint.classList.add("hidden");
+    if (speHint) {
+      speHint.classList.toggle("hidden", !summary.levelInfo.hasSpe);
     }
 
     // Сводная полоска под селектором
