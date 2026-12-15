@@ -185,22 +185,16 @@
         document.getElementById("login-form").classList.add("hidden");
         const twoFaBox = document.getElementById("twofa-box");
         twoFaBox.classList.remove("hidden");
+        document.getElementById("twofa-question").textContent = res.question || "Question de sécurité";
 
-        const qEl = document.getElementById("twofa-question");
         const optionsWrap = document.getElementById("twofa-options");
         optionsWrap.innerHTML = "";
-
-        const props = Array.isArray(res.propositions) ? res.propositions : [];
-        qEl.textContent = res.question || `QCM (${props.length} options)`;
-
-        props.forEach((prop, i) => {
-          const label = typeof prop === "string" ? prop : (prop?.label ?? JSON.stringify(prop));
-          const rawVal = typeof prop === "string" ? prop : (prop?.raw ?? prop);
+        (res.propositions || []).forEach(prop => {
           const optBtn = document.createElement("button");
           optBtn.type = "button";
           optBtn.className = "twofa-option-btn";
-          optBtn.textContent = label || `Option ${i + 1}`;
-          optBtn.addEventListener("click", () => handle2faChoice(rawVal));
+          optBtn.textContent = prop.label;
+          optBtn.addEventListener("click", () => handle2faChoice(prop.raw));
           optionsWrap.appendChild(optBtn);
         });
         return;
