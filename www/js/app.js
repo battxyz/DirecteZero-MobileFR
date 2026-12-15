@@ -1,5 +1,5 @@
 /**
- * DirecteZero Mobile — Главный контроллер интерфейса (порт ui/app.js)
+ * DirecteZero Mobile — Главный контроллер интерфейса
  */
 
 (() => {
@@ -326,12 +326,9 @@
 
   function getMathOptions() {
     const account = Storage.getAccount() || {};
-    const settings = Storage.getSettings();
     return {
       className: account.className || "",
-      classCode: account.classCode || "",
-      weightMode: settings.weightMode || "ed",
-      customSpeCodes: settings.customSpeCodes || []
+      classCode: account.classCode || ""
     };
   }
 
@@ -461,15 +458,20 @@
     } else {
       recentGradesEl.innerHTML = sortedGrades
         .slice(0, 4)
-        .map(g => `
-          <div class="compact-row">
-            <div class="compact-row-main">
-              <div class="compact-row-title">${escapeHtml(g.subjectName)}</div>
-              <div class="compact-row-sub">${escapeHtml(g.title)} • ${formatDateFr(g.date)}</div>
+        .map(g => {
+          const subjLabel = g.subSubjectName
+            ? `${g.subjectName} — ${g.subSubjectName}`
+            : g.subjectName;
+          return `
+            <div class="compact-row">
+              <div class="compact-row-main">
+                <div class="compact-row-title">${escapeHtml(subjLabel)}</div>
+                <div class="compact-row-sub">${escapeHtml(g.title)} • ${formatDateFr(g.date)}</div>
+              </div>
+              <div class="grade-pill">${escapeHtml(g.value)}/${escapeHtml(g.scale)}</div>
             </div>
-            <div class="grade-pill">${escapeHtml(g.value)}/${escapeHtml(g.scale)}</div>
-          </div>
-        `)
+          `;
+        })
         .join("");
     }
 
@@ -509,14 +511,11 @@
     const opts = getMathOptions();
     const summary = GradeMath.computePeriodSummary(subjects, grades, opts);
 
-    // Скрываем ненужный переключатель ED/Bac (всегда считаем по весам Bac)
+    // Скрываем переключатель ED/Bac и подсказку звёздочек
     const weightWrap = document.getElementById("weight-mode-wrap");
     if (weightWrap) weightWrap.classList.add("hidden");
-
     const speHint = document.getElementById("spe-hint-text");
-    if (speHint) {
-      speHint.classList.toggle("hidden", !summary.levelInfo.hasSpe);
-    }
+    if (speHint) speHint.classList.add("hidden");
 
     // Сводная полоска под селектором
     const stripParts = [];
@@ -534,48 +533,98 @@
     }
     document.getElementById("grades-summary-strip").innerHTML = stripParts.join(" • ");
 
-    // Заполняем селекты предметов для What-If и Sniper
+    // Селекты предметов для What-If и Sniper
     const subjOptionsHtml = summary.subjects
       .map(s => `<option value="${escapeHtml(s.code)}">${escapeHtml(s.name)}</option>`)
       .join("");
     document.getElementById("sim-subject-select").innerHTML = subjOptionsHtml;
     document.getElementById("sniper-subject-select").innerHTML = subjOptionsHtml;
 
-    // Список предметов
+    const renderSubjectCard = s => {
+      const speTag = s.isSpe ? `<span class="badge badge-accent">SPÉ</span>` : "";
+      const coefText = `Coef ${s.effectiveCoef}`;
+      const diffText =
+        s.diffFromClass !== null
+          ? ` (${s.diffFromClass >= 0 ? "+" : ""}${s.diffFromClass.toFixed(2)})`
+          : "";
+
+      // Подпредметы (например, Physique и SVT внутри Enseignement Scientifique)
+      const subsHtml =
+        Array.isArray(s.subBreakdown) && s.subBreakdown.length > 0
+          ? `<div style="margin-top:8px;padding-top:6px;border-top:1px dashed var(--border);display:flex;flex-direction:column;gap:4px;">
+              ${s.subBreakdown
+                .map(
+                  sub => `
+                  <div style="display:flex;justify-content:space-between;align-items:center;font-size:0.82rem;color:var(--muted);">
+                    <span>↳ ${escapeHtml(sub.name)} (${sub.count} note${sub.count > 1 ? "s" : ""})</span>
+                    <strong style="color:var(--text);">${sub.average !== null ? sub.average.toFixed(2) : "—"}</strong>
+                  </div>
+                `
+                )
+                .join("")}
+            </div>`
+          : "";
+
+      return `
+        <div class="subject-item" style="flex-direction:column;align-items:stretch;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+            <div class="subject-left">
+              <div class="subject-name-row">
+                <span class="subject-name">${escapeHtml(s.name)}</span>
+                ${speTag}
+              </div>
+              <div class="subject-meta">${coefText} • ${s.countableCount} note(s)${diffText}</div>
+            </div>
+            <div class="subject-right">
+              <div class="subject-avg">${s.average !== null ? s.average.toFixed(2) : "—"}</div>
+              <div class="subject-class-avg">${s.classAverage !== null ? "Cl. " + s.classAverage.toFixed(2) : ""}</div>
+            </div>
+          </div>
+          ${subsHtml}
+        </div>
+      `;
+    };
+
     const subjectsListEl = document.getElementById("subjects-list");
     if (summary.subjects.length === 0) {
       subjectsListEl.innerHTML = `<div class="empty-text">Aucune matière disponible.</div>`;
-    } else {
-      subjectsListEl.innerHTML = summary.subjects
-        .map(s => {
-          const starHtml = summary.levelInfo.hasSpe
-            ? `<button type="button" class="spe-star-btn ${s.isSpe ? "active" : ""}" data-toggle-spe="${escapeHtml(s.code)}" title="Basculer Spécialité">★</button>`
-            : "";
-          const speTag = s.isSpe ? `<span class="badge badge-accent">SPÉ</span>` : "";
-          const coefText = `Coef ${s.effectiveCoef}`;
-          const diffText =
-            s.diffFromClass !== null
-              ? ` (${s.diffFromClass >= 0 ? "+" : ""}${s.diffFromClass.toFixed(2)})`
-              : "";
+    } else if (summary.levelInfo.hasSpe) {
+      // Для 1ère и Terminale делим на Spécialités и Tronc commun
+      const speSubjects = summary.subjects.filter(s => s.isSpe);
+      const tcSubjects = summary.subjects.filter(s => !s.isSpe);
 
-          return `
-            <div class="subject-item">
-              <div class="subject-left">
-                <div class="subject-name-row">
-                  ${starHtml}
-                  <span class="subject-name">${escapeHtml(s.name)}</span>
-                  ${speTag}
-                </div>
-                <div class="subject-meta">${coefText} • ${s.countableCount} note(s)${diffText}</div>
-              </div>
-              <div class="subject-right">
-                <div class="subject-avg">${s.average !== null ? s.average.toFixed(2) : "—"}</div>
-                <div class="subject-class-avg">${s.classAverage !== null ? "Cl. " + s.classAverage.toFixed(2) : ""}</div>
-              </div>
-            </div>
-          `;
-        })
-        .join("");
+      let groupedHtml = "";
+      if (speSubjects.length > 0) {
+        const speAvgBadge =
+          summary.speAverage !== null
+            ? `<span class="badge badge-accent">Moy. ${summary.speAverage.toFixed(2)}</span>`
+            : "";
+        groupedHtml += `
+          <div style="display:flex;justify-content:space-between;align-items:center;margin:4px 0 8px;">
+            <span style="font-size:0.78rem;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--accent);">Spécialités</span>
+            ${speAvgBadge}
+          </div>
+          ${speSubjects.map(renderSubjectCard).join("")}
+        `;
+      }
+
+      if (tcSubjects.length > 0) {
+        const tcAvgBadge =
+          summary.troncCommunAverage !== null
+            ? `<span class="badge badge-neutral">Moy. ${summary.troncCommunAverage.toFixed(2)}</span>`
+            : "";
+        groupedHtml += `
+          <div style="display:flex;justify-content:space-between;align-items:center;margin:16px 0 8px;">
+            <span style="font-size:0.78rem;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--muted);">Tronc commun</span>
+            ${tcAvgBadge}
+          </div>
+          ${tcSubjects.map(renderSubjectCard).join("")}
+        `;
+      }
+
+      subjectsListEl.innerHTML = groupedHtml;
+    } else {
+      subjectsListEl.innerHTML = summary.subjects.map(renderSubjectCard).join("");
     }
 
     // Все оценки периода
@@ -588,6 +637,9 @@
     } else {
       allGradesEl.innerHTML = sortedGrades
         .map(g => {
+          const subjLabel = g.subSubjectName
+            ? `${g.subjectName} — ${g.subSubjectName}`
+            : g.subjectName;
           const metaParts = [
             formatDateFr(g.date),
             `Coef ${g.coef}`,
@@ -597,7 +649,7 @@
           return `
             <div class="grade-item">
               <div class="grade-item-left">
-                <div class="grade-item-subj">${escapeHtml(g.subjectName)}</div>
+                <div class="grade-item-subj">${escapeHtml(subjLabel)}</div>
                 <div class="grade-item-title">${escapeHtml(g.title)}</div>
                 <div class="grade-item-meta">${metaParts.join(" • ")}</div>
               </div>
@@ -661,7 +713,6 @@
     const plotW = width - padLeft - padRight;
     const plotH = height - padTop - padBottom;
 
-    // Горизонтальные линии сетки
     ctx.strokeStyle = colorBorder;
     ctx.lineWidth = 1;
     ctx.fillStyle = colorMuted;
@@ -679,7 +730,6 @@
       ctx.fillText(valLabel, padLeft - 6, y + 3);
     }
 
-    // Линия траектории
     ctx.strokeStyle = colorAccent;
     ctx.lineWidth = 2.5;
     ctx.lineJoin = "round";
@@ -697,7 +747,6 @@
     });
     ctx.stroke();
 
-    // Точки
     ctx.fillStyle = colorAccent;
     coords.forEach(c => {
       ctx.beginPath();
@@ -706,7 +755,6 @@
     });
   }
 
-  // What-If & Sniper обработчики
   function updateSimulationUi() {
     const { subjects, grades } = getActivePeriodData();
     const tagsEl = document.getElementById("sim-virtual-list");
@@ -739,7 +787,6 @@
     const doneMap = Storage.getLocalDoneHomeworkIds();
     const manualDs = Storage.getManualDsList();
 
-    // Объединяем ДЗ из ED и ручные DS в общий список
     const combined = [
       ...state.homeworkList.map(h => ({
         ...h,
@@ -764,7 +811,7 @@
       .filter(item => {
         if (state.hwFilter === "done") return item.isCompleted;
         if (state.hwFilter === "ds") return item.isDs && !item.isCompleted;
-        return !item.isCompleted; // 'todo'
+        return !item.isCompleted;
       })
       .sort((a, b) => String(a.date).localeCompare(String(b.date)));
 
@@ -851,7 +898,6 @@
         `Semaine du ${formatDateFr(state.ttWeekMonday)} au ${formatDateFr(saturdayIso)}`;
     }
 
-    // Лента 6 дней (Пн – Сб)
     const dayNames = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam"];
     const stripEl = document.getElementById("tt-days-strip");
     stripEl.innerHTML = dayNames
@@ -869,7 +915,6 @@
       })
       .join("");
 
-    // Уроки выбранного дня
     const dayEvents = (state.timetableData.events || []).filter(
       ev => ev.date === state.ttSelectedDate
     );
@@ -883,7 +928,6 @@
     let html = "";
     for (let i = 0; i < dayEvents.length; i++) {
       const ev = dayEvents[i];
-      // Проверяем «окно» (перерыв > 35 мин) между предыдущим уроком и текущим
       if (i > 0) {
         const prevEnd = timeToMinutes(dayEvents[i - 1].endTime);
         const currStart = timeToMinutes(ev.startTime);
@@ -944,12 +988,10 @@
 
   // --- Инициализация событий ---
   function bindEvents() {
-    // Тема
     document.getElementById("theme-select")?.addEventListener("change", e => {
       applyTheme(e.target.value);
     });
 
-    // Логин и 2FA
     document.getElementById("login-form")?.addEventListener("submit", handleLoginSubmit);
     document.getElementById("twofa-cancel-btn")?.addEventListener("click", () => {
       document.getElementById("twofa-box").classList.add("hidden");
@@ -957,10 +999,8 @@
       state.pendingLoginCreds = null;
     });
 
-    // Синхронизация
     document.getElementById("sync-btn")?.addEventListener("click", () => runFullSync(false));
 
-    // Навигация (нижняя панель и ссылки "Voir tout")
     document.querySelectorAll("[data-tab]").forEach(btn => {
       btn.addEventListener("click", () => switchTab(btn.dataset.tab));
     });
@@ -968,7 +1008,6 @@
       btn.addEventListener("click", () => switchTab(btn.dataset.nav));
     });
 
-    // Модалки
     document.querySelectorAll("[data-open-about]").forEach(btn => {
       btn.addEventListener("click", () => openModal("about-modal"));
     });
@@ -976,7 +1015,6 @@
       btn.addEventListener("click", () => closeModal(btn.dataset.closeModal));
     });
 
-    // Выход
     document.getElementById("logout-btn")?.addEventListener("click", () => {
       Storage.clearAllUserData();
       closeModal("about-modal");
@@ -984,7 +1022,6 @@
       showToast("Déconnecté");
     });
 
-    // Вкладка Notes: выбор периода
     document.getElementById("period-select")?.addEventListener("change", e => {
       state.selectedPeriodCode = e.target.value;
       state.virtualGrades = [];
@@ -994,31 +1031,6 @@
       updateSimulationUi();
     });
 
-    // Переключатель весов ED / Bac
-    document.querySelectorAll("#weight-mode-wrap .seg-btn").forEach(btn => {
-      btn.addEventListener("click", () => {
-        Storage.updateSettings({ weightMode: btn.dataset.weight });
-        renderGradesTab();
-        renderHomeTab();
-        updateSimulationUi();
-      });
-    });
-
-    // Ручная пометка SPÉ (звёздочка)
-    document.getElementById("subjects-list")?.addEventListener("click", e => {
-      const starBtn = e.target.closest("[data-toggle-spe]");
-      if (!starBtn) return;
-      const code = starBtn.dataset.toggleSpe;
-      const settings = Storage.getSettings();
-      const set = new Set(settings.customSpeCodes || []);
-      if (set.has(code)) set.delete(code);
-      else set.add(code);
-      Storage.updateSettings({ customSpeCodes: Array.from(set) });
-      renderGradesTab();
-      renderHomeTab();
-    });
-
-    // What-If симулятор
     document.getElementById("sim-add-btn")?.addEventListener("click", () => {
       const subjSelect = document.getElementById("sim-subject-select");
       const val = Number(document.getElementById("sim-grade-val").value);
@@ -1051,7 +1063,6 @@
       updateSimulationUi();
     });
 
-    // Sniper
     document.getElementById("sniper-calc-btn")?.addEventListener("click", () => {
       const { subjects, grades } = getActivePeriodData();
       const subjectCode = document.getElementById("sniper-subject-select").value;
@@ -1086,7 +1097,6 @@
       }
     });
 
-    // Фильтры ДЗ
     document.querySelectorAll("#hw-filter-group .seg-btn").forEach(btn => {
       btn.addEventListener("click", () => {
         state.hwFilter = btn.dataset.hwFilter;
@@ -1097,7 +1107,6 @@
       });
     });
 
-    // Действия внутри списка ДЗ (чекбоксы, вложения, удаление ручных DS)
     document.getElementById("homework-list")?.addEventListener("click", async e => {
       const dlBtn = e.target.closest("[data-dl-id]");
       if (dlBtn) {
@@ -1145,7 +1154,6 @@
       }
     });
 
-    // Модалка добавления ручного DS
     document.getElementById("open-add-ds-btn")?.addEventListener("click", () => {
       document.getElementById("ds-date-input").value = toIsoDate(new Date());
       openModal("add-ds-modal");
@@ -1170,7 +1178,6 @@
       showToast("DS ajouté");
     });
 
-    // Навигация расписания
     document.getElementById("tt-prev-week")?.addEventListener("click", () => changeTimetableWeek(-1));
     document.getElementById("tt-next-week")?.addEventListener("click", () => changeTimetableWeek(1));
     document.getElementById("tt-today-btn")?.addEventListener("click", () => {
@@ -1186,7 +1193,6 @@
       renderTimetableTab();
     });
 
-    // Обработка аппаратной кнопки «Назад» в Android Capacitor
     window.Capacitor?.Plugins?.App?.addListener("backButton", () => {
       const openModals = document.querySelectorAll(".modal-backdrop:not(.hidden)");
       if (openModals.length > 0) {
@@ -1213,7 +1219,6 @@
     if (account && account.id) {
       showAppShell(account);
       loadFromCache();
-      // Фоновая тихая синхронизация при открытии приложения
       runFullSync(true);
     } else {
       showAuthScreen();
