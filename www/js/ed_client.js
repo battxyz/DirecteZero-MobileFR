@@ -1,10 +1,10 @@
 /**
- * DirecteZero Mobile — Клиент API ÉcoleDirecte
- * Поддержка: login, GTK handshake + cookies, 2FA QCM (doubleauth), авто-релогин, оценки, ДЗ, расписание, вложения
+ * DirecteZero Mobile — Клиент API ÉcoleDirecte (точный порт core/ed_client.py)
  */
 
 const EDClient = (() => {
   const BASE_URL = "https://api.ecoledirecte.com/v3";
+  const ORIGIN = "https://www.ecoledirecte.com";
   const API_VER = "4.96.3";
   const USER_AGENT =
     "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
@@ -16,13 +16,13 @@ const EDClient = (() => {
     "test ", "partiel", "dst"
   ];
 
-  // Временное состояние текущей попытки входа (чтобы 2FA использовал те же GTK и куки)
-  let activeAuthContext = {
-    gtkToken: "",
-    cookies: {}
-  };
+  // Состояние текущей сессии (аналог полей self._gtk_value, self.x_token, self._2fa_token в EDClient)
+  let gtkValue = "";
+  let twoFaToken = "";
+  let cookieJar = {};
 
   function encodeEdPassword(password) {
+    // Аналог urllib.parse.quote(password, safe="!*'()")
     return encodeURIComponent(password).replace(
       /[!'()*]/g,
       c => "%" + c.charCodeAt(0).toString(16).toUpperCase()
@@ -66,7 +66,18 @@ const EDClient = (() => {
     return DS_KEYWORDS.some(kw => combined.includes(kw));
   }
 
-  function mergeCookiesFromHeaders(respHeaders, cookieJar) {
+  function getHeaderCaseInsensitive(headersObj, targetName) {
+    if (!headersObj) return "";
+    const target = targetName.toLowerCase();
+    for (const [k, v] of Object.entries(headersObj)) {
+      if (k.toLowerCase() === target) {
+        return Array.isArray(v) ? String(v[0] || "") : String(v || "");
+      }
+    }
+    return "";
+  }
+
+  function mergeCookies(respHeaders) {
     if (!respHeaders) return;
     for (const [k, v] of Object.entries(respHeaders)) {
       if (k.toLowerCase() !== "set-cookie") continue;
@@ -85,27 +96,25 @@ const EDClient = (() => {
     }
   }
 
-  function buildCookieHeader(cookieJar) {
-    const entries = Object.entries(cookieJar || {});
-    if (!entries.length) return "";
-    return entries.map(([k, v]) => `${k}=${v}`).join("; ");
+  function buildCookieHeader() {
+    const entries = Object.entries(cookieJar);
+    return entries.length ? entries.map(([k, v]) => `${k}=${v}`).join("; ") : "";
   }
 
-  function extractTokenFromResponse(data, respHeaders) {
-    if (data?.token) return String(data.token);
-    if (!respHeaders) return "";
-    for (const [k, v] of Object.entries(respHeaders)) {
-      const lk = k.toLowerCase();
-      if (lk === "x-token" || lk === "2fa-token") {
-        return Array.isArray(v) ? String(v[0] || "") : String(v || "");
-      }
-    }
-    return "";
+  function baseHeaders() {
+    const h = {
+      "User-Agent": USER_AGENT,
+      "Accept": "application/json, text/plain, */*",
+      "Accept-Language": "fr-FR,fr;q=0.9,en;q=0.8",
+      "Origin": ORIGIN,
+      "Referer": ORIGIN + "/",
+      "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8"
+    };
+    const cookieStr = buildCookieHeader();
+    if (cookieStr) h["Cookie"] = cookieStr;
+    return h;
   }
 
-  /**
-   * Универсальный HTTP-запрос (CapacitorHttp в APK / fetch в браузере)
-   */
   async function rawRequest({ url, method = "POST", headers = {}, body = null, responseType = "json" }) {
     const capHttp = window.Capacitor?.Plugins?.CapacitorHttp;
 
@@ -120,6 +129,8 @@ const EDClient = (() => {
         options.data = body;
       }
       const res = await capHttp.request(options);
+      mergeCookies(res.headers);
+
       let parsedData = res.data;
       if (responseType === "json" && typeof res.data === "string") {
         try {
@@ -147,6 +158,7 @@ const EDClient = (() => {
     resp.headers.forEach((v, k) => {
       respHeaders[k.toLowerCase()] = v;
     });
+    mergeCookies(respHeaders);
 
     if (responseType === "blob") {
       return { status: resp.status, headers: respHeaders, data: await resp.blob() };
@@ -163,101 +175,167 @@ const EDClient = (() => {
   }
 
   /**
-   * Шаг 1: Получение GTK токена и куки перед логином
+   * Аналог _init_gtk() из ed_client.py
    */
-  async function fetchGtkHandshake() {
-    const cookieJar = {};
+  async function initGtk() {
+    cookieJar = {};
+    gtkValue = "";
     const url = `${BASE_URL}/login.awp?gtk=1&v=${API_VER}`;
     const res = await rawRequest({
       url,
       method: "GET",
-      headers: {
-        "User-Agent": USER_AGENT,
-        "Accept": "application/json, text/plain, */*"
-      }
+      headers: baseHeaders()
     });
-
-    mergeCookiesFromHeaders(res.headers, cookieJar);
-
-    let gtkToken = cookieJar.GTK || "";
-    for (const [k, v] of Object.entries(res.headers || {})) {
-      if (k.toLowerCase() === "x-gtk") {
-        gtkToken = Array.isArray(v) ? v[0] : String(v);
-      }
+    gtkValue = cookieJar["GTK"] || getHeaderCaseInsensitive(res.headers, "x-gtk") || "";
+    if (!gtkValue && res.data && typeof res.data === "object") {
+      gtkValue = res.data.gtk || res.data.GTK || res.data.token || "";
     }
-    if (!gtkToken && res.data && typeof res.data === "object") {
-      gtkToken = res.data.gtk || res.data.GTK || res.data.token || "";
+    if (gtkValue && !cookieJar["GTK"]) {
+      cookieJar["GTK"] = gtkValue;
     }
-
-    activeAuthContext = { gtkToken, cookies: cookieJar };
-    return activeAuthContext;
   }
 
+  /**
+   * Аналог _post() из ed_client.py
+   */
+  async function edPost(path, payloadObj = {}, paramsObj = {}, auth = true) {
+    const isLogin = path === "/login.awp";
+    if (isLogin && !gtkValue) {
+      await initGtk();
+    }
+
+    const session = Storage.getSession() || {};
+    const headers = baseHeaders();
+
+    if (isLogin && gtkValue) {
+      headers["X-Gtk"] = gtkValue;
+    }
+    if (auth && session.token) {
+      headers["X-Token"] = session.token;
+    }
+    if (twoFaToken) {
+      headers["2fa-token"] = twoFaToken;
+    }
+
+    const queryParams = new URLSearchParams({ v: API_VER, ...paramsObj });
+    const sep = path.includes("?") ? "&" : "?";
+    const url = `${BASE_URL}${path}${sep}${queryParams.toString()}`;
+    const body = "data=" + JSON.stringify(payloadObj || {});
+
+    const res = await rawRequest({ url, method: "POST", headers, body });
+    const data = res.data || {};
+
+    // Обновляем x-token и 2fa-token из заголовков ответа, как в _post()
+    const newToken = getHeaderCaseInsensitive(res.headers, "x-token");
+    if (newToken) {
+      Storage.setSession({ ...(Storage.getSession() || {}), token: newToken });
+    }
+    const new2fa = getHeaderCaseInsensitive(res.headers, "2fa-token");
+    if (new2fa) {
+      twoFaToken = new2fa;
+    }
+
+    return { body: data, headers: res.headers, status: res.status };
+  }
+
+  /**
+   * Аналог _login_request() из ed_client.py
+   */
+  async function loginRequest(username, password, fa = []) {
+    const payload = {
+      identifiant: username.trim(),
+      motdepasse: encodeEdPassword(password),
+      isReLogin: false,
+      uuid: "",
+      fa
+    };
+
+    const { body, headers } = await edPost("/login.awp", payload, {}, false);
+
+    if (body.token) {
+      Storage.setSession({ ...(Storage.getSession() || {}), token: body.token });
+    }
+
+    const dataObj = body.data || {};
+    if (dataObj && typeof dataObj === "object" && dataObj["2faToken"]) {
+      twoFaToken = String(dataObj["2faToken"]);
+    } else {
+      const hdr2fa = getHeaderCaseInsensitive(headers, "2fa-token");
+      if (hdr2fa) twoFaToken = hdr2fa;
+    }
+
+    return body;
+  }
+
+  /**
+   * Авторизованный запрос к эндпоинтам API с авто-релогином при 401/520/525
+   */
+  async function apiGet(path, payloadObj = {}, allowRelogin = true) {
+    const { body } = await edPost(path, payloadObj, { verbe: "get" }, true);
+
+    if ((body.code === 401 || body.code === 520 || body.code === 525) && allowRelogin) {
+      const creds = Storage.getCredentials();
+      if (creds) {
+        const reloginRes = await login(creds.username, creds.password, true);
+        if (reloginRes.status === "ok") {
+          return apiGet(path, payloadObj, false);
+        }
+      }
+    }
+
+    return body;
+  }
+
+  /**
+   * Вход в аккаунт (аналог login() из ed_client.py)
+   */
   async function login(username, password, isSilentRelogin = false) {
     try {
-      const authCtx = await fetchGtkHandshake();
+      twoFaToken = "";
+      await initGtk();
+
       const prevSession = Storage.getSession() || {};
+      const fa =
+        prevSession.fa && Array.isArray(prevSession.fa) && prevSession.fa.length > 0
+          ? prevSession.fa
+          : [];
 
-      const payload = {
-        identifiant: username.trim(),
-        motdepasse: encodeEdPassword(password),
-        isReLogin: false,
-        uuid: prevSession.deviceUuid || ""
-      };
+      const body = await loginRequest(username, password, fa);
 
-      if (prevSession.fa && Array.isArray(prevSession.fa) && prevSession.fa.length > 0) {
-        payload.fa = prevSession.fa;
-      }
+      // Код 250 = Требуется QCM 2FA
+      if (body.code === 250) {
+        const qcmRes = await edPost("/connexion/doubleauth.awp", {}, { verbe: "get" }, true);
+        const qBody = qcmRes.body || {};
 
-      const headers = {
-        "User-Agent": USER_AGENT,
-        "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
-        "Accept": "application/json, text/plain, */*"
-      };
-      if (authCtx.gtkToken) {
-        headers["X-Gtk"] = authCtx.gtkToken;
-      }
-      // На Android CapacitorHttp сам ведёт CookieJar; ручной Cookie ставим только в браузере
-      if (!window.Capacitor?.Plugins?.CapacitorHttp) {
-        const cookieStr = buildCookieHeader(authCtx.cookies);
-        if (cookieStr) headers["Cookie"] = cookieStr;
-      }
-
-      const url = `${BASE_URL}/login.awp?v=${API_VER}`;
-      const body = "data=" + JSON.stringify(payload);
-      const res = await rawRequest({ url, method: "POST", headers, body });
-      mergeCookiesFromHeaders(res.headers, authCtx.cookies);
-
-      const data = res.data || {};
-      const respToken = extractTokenFromResponse(data, res.headers);
-
-      // Код 250 = Требуется проверка безопасности (QCM 2FA)
-      if (data.code === 250) {
-        const tempToken = respToken;
-        if (!tempToken) {
+        if (qBody.code && qBody.code !== 200) {
           return {
             status: "error",
-            message: `250 без токена! headers=${Object.keys(res.headers || {}).join(",")}`
+            message: `[2FA get code ${qBody.code}] ${qBody.message || "Erreur doubleauth"}`
           };
         }
-        Storage.setSession({ ...prevSession, token: tempToken, twoFaToken: "" });
-        const qcm = await fetch2faQuestion(tempToken);
+
+        const q = qBody.data || {};
+        const question = decodeBase64Utf8(q.question || "");
+        const propositions = (q.propositions || []).map(p => ({
+          raw: p,
+          label: decodeBase64Utf8(p)
+        }));
+
         return {
           status: "2fa_required",
-          question: qcm.question,
-          propositions: qcm.propositions,
-          tempToken
+          question,
+          propositions
         };
       }
 
-      if (data.code !== 200 || !data.data?.accounts?.length) {
+      if (body.code !== 200 || !body.data?.accounts?.length) {
         return {
           status: "error",
-          message: data.message || `Erreur de connexion (code ${data.code || "?"})`
+          message: body.message || `Erreur de connexion (code ${body.code ?? "?"})`
         };
       }
 
-      const accounts = data.data.accounts;
+      const accounts = body.data.accounts;
       const studentAcc = accounts.find(a => a.typeCompte === "E") || accounts[0];
       const profile = studentAcc.profile || {};
       const classeObj = profile.classe || {};
@@ -275,12 +353,8 @@ const EDClient = (() => {
         photoUrl: profile.photo ? (profile.photo.startsWith("http") ? profile.photo : "https:" + profile.photo) : ""
       };
 
+      twoFaToken = "";
       Storage.setAccount(cleanAccount);
-      Storage.setSession({
-        ...prevSession,
-        token: respToken || prevSession.token || "",
-        twoFaToken: data["2FA-Token"] || prevSession.twoFaToken || ""
-      });
 
       if (!isSilentRelogin) {
         Storage.saveCredentials(username.trim(), password);
@@ -295,93 +369,83 @@ const EDClient = (() => {
     }
   }
 
-  async function fetch2faQuestion(tempToken) {
-    const url = `${BASE_URL}/connexion/doubleauth.awp?verbe=get&v=${API_VER}`;
-    const headers = {
-      "User-Agent": USER_AGENT,
-      "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
-      "Accept": "application/json, text/plain, */*",
-      "X-Token": tempToken
-    };
-    if (!window.Capacitor?.Plugins?.CapacitorHttp) {
-      const cookieStr = buildCookieHeader(activeAuthContext.cookies);
-      if (cookieStr) headers["Cookie"] = cookieStr;
-    }
-
-    const res = await rawRequest({
-      url,
-      method: "POST",
-      headers,
-      body: "data=" + encodeURIComponent(JSON.stringify({}))
-    });
-
-    const body = res.data || {};
-    if (body.code && body.code !== 200) {
-      throw new Error(
-        `[2FA get code ${body.code}] ${body.message || "Erreur"} (tok:${tempToken.slice(0, 8)}... len:${tempToken.length})`
-      );
-    }
-
-    const freshToken = extractTokenFromResponse(body, res.headers) || tempToken;
-    Storage.setSession({ ...(Storage.getSession() || {}), token: freshToken });
-
-    const raw = body.data || {};
-    const question = decodeBase64Utf8(raw.question || "");
-    const propositions = (raw.propositions || []).map(p => ({
-      raw: p,
-      label: decodeBase64Utf8(p)
-    }));
-
-    if (!question && propositions.length === 0) {
-      throw new Error("Question 2FA vide reçue du serveur.");
-    }
-
-    return { question, propositions };
-  }
-
+  /**
+   * Отправка ответа QCM 2FA (аналог submit_qcm() из ed_client.py)
+   */
   async function submit2faAnswer(rawChoiceBase64, username, password) {
-    const prevSession = Storage.getSession() || {};
-    const url = `${BASE_URL}/connexion/doubleauth.awp?verbe=post&v=${API_VER}`;
-    const headers = {
-      "User-Agent": USER_AGENT,
-      "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
-      "Accept": "application/json, text/plain, */*",
-      "X-Token": prevSession.token || ""
-    };
-    if (!window.Capacitor?.Plugins?.CapacitorHttp) {
-      const cookieStr = buildCookieHeader(activeAuthContext.cookies);
-      if (cookieStr) headers["Cookie"] = cookieStr;
-    }
+    try {
+      const { body: resBody } = await edPost(
+        "/connexion/doubleauth.awp",
+        { choix: rawChoiceBase64 },
+        { verbe: "post" },
+        true
+      );
 
-    const res = await rawRequest({
-      url,
-      method: "POST",
-      headers,
-      body: "data=" + encodeURIComponent(JSON.stringify({ choix: rawChoiceBase64 }))
-    });
+      if (resBody.code !== 200 || !resBody.data?.cn || !resBody.data?.cv) {
+        return {
+          status: "error",
+          message: `[2FA post code ${resBody.code ?? "?"}] ${resBody.message || "Réponse incorrecte."}`
+        };
+      }
 
-    const data = res.data || {};
-    if (data.code !== 200 || !data.data?.cn || !data.data?.cv) {
+      const faPair = [{ cn: resBody.data.cn, cv: resBody.data.cv }];
+      Storage.setSession({
+        ...(Storage.getSession() || {}),
+        fa: faPair
+      });
+
+      // Как в Python: сбрасываем 2FA-токен и GTK, заново инициализируем GTK и логинимся с fa
+      twoFaToken = "";
+      gtkValue = "";
+      await initGtk();
+
+      const loginBody = await loginRequest(username, password, faPair);
+      if (loginBody.code === 250) {
+        return { status: "error", message: "Повторный запрос 2FA после ответа." };
+      }
+      if (loginBody.code !== 200 || !loginBody.data?.accounts?.length) {
+        return {
+          status: "error",
+          message: loginBody.message || `Erreur login après 2FA (code ${loginBody.code ?? "?"})`
+        };
+      }
+
+      const accounts = loginBody.data.accounts;
+      const studentAcc = accounts.find(a => a.typeCompte === "E") || accounts[0];
+      const profile = studentAcc.profile || {};
+      const classeObj = profile.classe || {};
+
+      const cleanAccount = {
+        id: studentAcc.id,
+        idLogin: studentAcc.idLogin,
+        typeCompte: studentAcc.typeCompte,
+        firstName: studentAcc.prenom || "",
+        lastName: studentAcc.nom || "",
+        fullName: `${studentAcc.prenom || ""} ${studentAcc.nom || ""}`.trim(),
+        schoolName: studentAcc.nomEtablissement || profile.nomEtablissement || "",
+        className: classeObj.libelle || "",
+        classCode: classeObj.code || "",
+        photoUrl: profile.photo ? (profile.photo.startsWith("http") ? profile.photo : "https:" + profile.photo) : ""
+      };
+
+      twoFaToken = "";
+      Storage.setAccount(cleanAccount);
+      Storage.saveCredentials(username.trim(), password);
+
+      return { status: "ok", account: cleanAccount };
+    } catch (err) {
       return {
         status: "error",
-        message: `[2FA post code ${data.code ?? "?"}] ${data.message || "Réponse incorrecte."}`
+        message: err?.message || "Erreur lors de la vérification 2FA"
       };
     }
-
-    const faPair = [{ cn: data.data.cn, cv: data.data.cv }];
-    Storage.setSession({
-      ...prevSession,
-      token: data.token || prevSession.token,
-      fa: faPair
-    });
-
-    return login(username, password, false);
   }
+
   /**
-   * Загрузка и парсинг оценок и триместров
+   * Загрузка оценок
    */
   async function fetchGrades(studentId) {
-    const data = await apiPost(`/eleves/${studentId}/notes.awp`, { anneeScolaire: "" });
+    const data = await apiGet(`/eleves/${studentId}/notes.awp`, { anneeScolaire: "" });
     if (data.code !== 200 || !data.data) {
       throw new Error(data.message || "Erreur lors du chargement des notes");
     }
@@ -441,10 +505,10 @@ const EDClient = (() => {
   }
 
   /**
-   * Загрузка домашнего задания (cahier de textes)
+   * Загрузка домашнего задания
    */
   async function fetchHomework(studentId) {
-    const data = await apiPost(`/Eleves/${studentId}/cahierdetexte.awp`, {});
+    const data = await apiGet(`/Eleves/${studentId}/cahierdetexte.awp`, {});
     if (data.code !== 200 || !data.data) {
       throw new Error(data.message || "Erreur lors du chargement des devoirs");
     }
@@ -488,7 +552,7 @@ const EDClient = (() => {
     if (needsDetails && upcomingDates.length > 0) {
       for (const dStr of upcomingDates) {
         try {
-          const dayResp = await apiPost(`/Eleves/${studentId}/cahierdetexte/${dStr}.awp`, {});
+          const dayResp = await apiGet(`/Eleves/${studentId}/cahierdetexte/${dStr}.awp`, {});
           const matieres = dayResp?.data?.matieres || [];
           for (const m of matieres) {
             const idStr = String(m.id || m.idDevoir || "");
@@ -518,25 +582,27 @@ const EDClient = (() => {
   }
 
   /**
-   * Отметка выполнения ДЗ в самом ÉcoleDirecte + локально
+   * Отметка выполнения ДЗ
    */
   async function setHomeworkDone(studentId, hwId, isDone) {
     Storage.toggleLocalHomeworkDone(hwId, isDone);
     try {
-      await apiPost(
-        `/Eleves/${studentId}/cahierdetexte.awp?verbe=put`,
+      await edPost(
+        `/Eleves/${studentId}/cahierdetexte.awp`,
         {
           idDevoirsEffectues: isDone ? [Number(hwId)] : [],
           idDevoirsNonEffectues: !isDone ? [Number(hwId)] : []
-        }
+        },
+        { verbe: "put" },
+        true
       );
     } catch {
-      // Даже если офлайн, локально галочка уже сохранена
+      // Локально галочка уже сохранена
     }
   }
 
   /**
-   * Загрузка расписания (emploi du temps) на неделю
+   * Загрузка расписания
    */
   async function fetchTimetable(studentId, mondayIsoDate) {
     const start = new Date(mondayIsoDate + "T00:00:00");
@@ -544,7 +610,7 @@ const EDClient = (() => {
     end.setDate(start.getDate() + 6);
     const endIso = end.toISOString().slice(0, 10);
 
-    const data = await apiPost(`/E/${studentId}/emploidutemps.awp`, {
+    const data = await apiGet(`/E/${studentId}/emploidutemps.awp`, {
       dateDebut: mondayIsoDate,
       dateFin: endIso,
       avecTrous: false
@@ -586,21 +652,19 @@ const EDClient = (() => {
   }
 
   /**
-   * Скачивание прикреплённого файла из домашки
+   * Скачивание вложения
    */
   async function downloadAttachment(fileId, fileType = "FICHIER_CDT", fileName = "document") {
     const session = Storage.getSession() || {};
-    const url = `${BASE_URL}/telechargement.awp?verbe=get&fichierId=${encodeURIComponent(fileId)}&leTypeDeFichier=${encodeURIComponent(fileType)}&v=${API_VER}`;
+    const url = `${BASE_URL}/telechargement.awp?v=${API_VER}&verbe=get&leTypeDeFichier=${encodeURIComponent(fileType)}&fichierId=${encodeURIComponent(fileId)}`;
+    const headers = baseHeaders();
+    if (session.token) headers["X-Token"] = session.token;
 
     const res = await rawRequest({
       url,
       method: "POST",
-      headers: {
-        "User-Agent": USER_AGENT,
-        "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
-        "X-Token": session.token || ""
-      },
-      body: "data=" + encodeURIComponent(JSON.stringify({ forceDownload: 0 })),
+      headers,
+      body: "data={}",
       responseType: "blob"
     });
 
@@ -619,7 +683,7 @@ const EDClient = (() => {
   }
 
   /**
-   * Полная синхронизация всех разделов
+   * Полная синхронизация
    */
   async function syncAll(mondayIsoDate) {
     const account = Storage.getAccount();
