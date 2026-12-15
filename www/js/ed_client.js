@@ -465,25 +465,43 @@ const EDClient = (() => {
 
     const periods = cleanRawPeriods.map(p => {
       const disciplines = p.ensembleMatieres?.disciplines || [];
-      const seenNames = new Set();
+      const mainSubjects = [];
+      const subSubjectsByParentCode = new Map();
 
-      const subjects = disciplines
-        .filter(d => {
-          // Отсекаем подпредметы и заголовки-группы (SPECIALITES, TRONC COMMUN)
-          if (d.sousMatiere) return false;
-          if (d.groupeMatiere === true) return false;
-          const upName = String(d.discipline || "").trim().toUpperCase();
-          if (upName === "SPECIALITES" || upName === "SPÉCIALITÉS" || upName === "TRONC COMMUN") {
-            return false;
-          }
-          if (!d.codeMatiere && upName) return false;
-          // Убираем дубликаты одного и того же предмета в периоде
-          if (seenNames.has(upName)) return false;
-          seenNames.add(upName);
-          return true;
-        })
-        .map(d => ({
-          code: String(d.codeMatiere || d.id || d.discipline),
+      // Сначала собираем подпредметы (например, Physique и SVT внутри Enseignement Scientifique)
+      for (const d of disciplines) {
+        if (!d.sousMatiere) continue;
+        const parentCode = String(d.codeMatiere || "");
+        if (!parentCode) continue;
+        if (!subSubjectsByParentCode.has(parentCode)) {
+          subSubjectsByParentCode.set(parentCode, []);
+        }
+        subSubjectsByParentCode.get(parentCode).push({
+          code: String(d.codeSousMatiere || d.id || d.discipline),
+          parentCode,
+          name: d.discipline || d.codeSousMatiere || "",
+          studentAvg: d.moyenne ?? null,
+          classAvg: d.moyenneClasse ?? null,
+          teachers: (d.professeurs || []).map(prof => prof.nom || "").filter(Boolean)
+        });
+      }
+
+      const seenNames = new Set();
+      for (const d of disciplines) {
+        if (d.sousMatiere) continue;
+        if (d.groupeMatiere === true) continue;
+
+        const upName = String(d.discipline || "").trim().toUpperCase();
+        if (upName === "SPECIALITES" || upName === "SPÉCIALITÉS" || upName === "TRONC COMMUN") {
+          continue;
+        }
+        if (!d.codeMatiere && upName) continue;
+        if (seenNames.has(upName)) continue;
+        seenNames.add(upName);
+
+        const code = String(d.codeMatiere || d.id || d.discipline);
+        mainSubjects.push({
+          code,
           name: d.discipline || d.codeMatiere || "",
           group: d.groupeMatiere || "",
           coef: d.coef ?? 1,
@@ -491,8 +509,10 @@ const EDClient = (() => {
           classAvg: d.moyenneClasse ?? null,
           minAvg: d.moyenneMin ?? null,
           maxAvg: d.moyenneMax ?? null,
-          teachers: (d.professeurs || []).map(prof => prof.nom || "").filter(Boolean)
-        }));
+          teachers: (d.professeurs || []).map(prof => prof.nom || "").filter(Boolean),
+          subSubjects: subSubjectsByParentCode.get(code) || []
+        });
+      }
 
       return {
         code: String(p.codePeriode || p.idPeriode),
@@ -500,7 +520,7 @@ const EDClient = (() => {
         isClosed: Boolean(p.cloture),
         dateStart: p.dateDebut || "",
         dateEnd: p.dateFin || "",
-        subjects
+        subjects: mainSubjects
       };
     });
 
@@ -509,6 +529,8 @@ const EDClient = (() => {
       periodCode: String(n.codePeriode || ""),
       subjectCode: String(n.codeMatiere || n.libelleMatiere || ""),
       subjectName: n.libelleMatiere || n.codeMatiere || "",
+      subSubjectCode: String(n.codeSousMatiere || ""),
+      subSubjectName: n.sousMatiere || "",
       title: n.devoir || "Évaluation",
       value: n.valeur ?? "",
       scale: n.noteSur ?? "20",
@@ -528,7 +550,6 @@ const EDClient = (() => {
     Storage.setGradesCache(result);
     return result;
   }
-
   /**
    * Загрузка домашнего задания
    */
