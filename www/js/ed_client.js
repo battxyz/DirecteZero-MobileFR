@@ -5,7 +5,7 @@
 const EDClient = (() => {
   const BASE_URL = "https://api.ecoledirecte.com/v3";
   const ORIGIN = "https://www.ecoledirecte.com";
-  const API_VER = "4.96.3";
+  const DEFAULT_API_VER = "4.96.3";
   const USER_AGENT =
     "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
 
@@ -20,6 +20,16 @@ const EDClient = (() => {
   let gtkValue = "";
   let twoFaToken = "";
   let cookieJar = {};
+
+  function getApiVersion() {
+    return Storage.getSettings().apiVersion || DEFAULT_API_VER;
+  }
+
+  function setApiVersion(ver) {
+    const cleaned = String(ver || "").trim();
+    if (!cleaned) return;
+    Storage.updateSettings({ apiVersion: cleaned });
+  }
 
   function encodeEdPassword(password) {
     // Аналог urllib.parse.quote(password, safe="!*'()")
@@ -43,6 +53,29 @@ const EDClient = (() => {
         return b64;
       }
     }
+  }
+
+  function arrayBufferToBase64(buffer) {
+    const bytes = new Uint8Array(buffer);
+    let binary = "";
+    const chunkSize = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+    }
+    return btoa(binary);
+  }
+
+  async function blobToBase64(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        const res = String(reader.result || "");
+        const idx = res.indexOf(",");
+        resolve(idx >= 0 ? res.slice(idx + 1) : res);
+      };
+      reader.onerror = reject;
+      reader.readAsDataURL(blob);
+    });
   }
 
   function stripHtml(html) {
@@ -180,7 +213,7 @@ const EDClient = (() => {
   async function initGtk() {
     cookieJar = {};
     gtkValue = "";
-    const url = `${BASE_URL}/login.awp?gtk=1&v=${API_VER}`;
+    const url = `${BASE_URL}/login.awp?gtk=1&v=${getApiVersion()}`;
     const res = await rawRequest({
       url,
       method: "GET",
@@ -217,7 +250,7 @@ const EDClient = (() => {
       headers["2fa-token"] = twoFaToken;
     }
 
-    const queryParams = new URLSearchParams({ v: API_VER, ...paramsObj });
+    const queryParams = new URLSearchParams({ v: getApiVersion(), ...paramsObj });
     const sep = path.includes("?") ? "&" : "?";
     const url = `${BASE_URL}${path}${sep}${queryParams.toString()}`;
     const body = "data=" + JSON.stringify(payloadObj || {});
@@ -550,6 +583,7 @@ const EDClient = (() => {
     Storage.setGradesCache(result);
     return result;
   }
+
   /**
    * Загрузка домашнего задания
    */
@@ -698,13 +732,17 @@ const EDClient = (() => {
   }
 
   /**
-   * Скачивание вложения
+   * Скачивание вложения (поддержка Android через Filesystem + Share и браузерный fallback)
    */
   async function downloadAttachment(fileId, fileType = "FICHIER_CDT", fileName = "document") {
     const session = Storage.getSession() || {};
-    const url = `${BASE_URL}/telechargement.awp?v=${API_VER}&verbe=get&leTypeDeFichier=${encodeURIComponent(fileType)}&fichierId=${encodeURIComponent(fileId)}`;
+    const url = `${BASE_URL}/telechargement.awp?v=${getApiVersion()}&verbe=get&leTypeDeFichier=${encodeURIComponent(fileType)}&fichierId=${encodeURIComponent(fileId)}`;
     const headers = baseHeaders();
     if (session.token) headers["X-Token"] = session.token;
+
+    const isNative = Boolean(window.Capacitor?.isNativePlatform?.());
+    const Filesystem = window.Capacitor?.Plugins?.Filesystem;
+    const Share = window.Capacitor?.Plugins?.Share;
 
     const res = await rawRequest({
       url,
@@ -714,6 +752,36 @@ const EDClient = (() => {
       responseType: "blob"
     });
 
+    if (isNative && Filesystem) {
+      let base64Data = "";
+      if (typeof res.data === "string") {
+        base64Data = res.data;
+      } else if (res.data instanceof Blob) {
+        base64Data = await blobToBase64(res.data);
+      } else if (res.data instanceof ArrayBuffer) {
+        base64Data = arrayBufferToBase64(res.data);
+      }
+
+      if (!base64Data) return false;
+
+      const safeName = fileName.replace(/[\\/:*?"<>|]/g, "_");
+      const saved = await Filesystem.writeFile({
+        path: safeName,
+        data: base64Data,
+        directory: "CACHE"
+      });
+
+      if (Share) {
+        await Share.share({
+          title: safeName,
+          url: saved.uri,
+          dialogTitle: "Ouvrir ou enregistrer le fichier"
+        });
+      }
+      return true;
+    }
+
+    // Fallback для браузера
     if (res.data instanceof Blob) {
       const blobUrl = URL.createObjectURL(res.data);
       const a = document.createElement("a");
@@ -725,6 +793,7 @@ const EDClient = (() => {
       setTimeout(() => URL.revokeObjectURL(blobUrl), 10000);
       return true;
     }
+
     return false;
   }
 
@@ -746,6 +815,8 @@ const EDClient = (() => {
   }
 
   return {
+    getApiVersion,
+    setApiVersion,
     login,
     submit2faAnswer,
     fetchGrades,
