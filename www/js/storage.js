@@ -21,9 +21,8 @@ const Storage = (() => {
 
   const DEFAULT_SETTINGS = {
     theme: "amoled",         // 'amoled' | 'sakura' | 'tactical' | 'mono'
-    weightMode: "ed",        // 'ed' (как в журнале) | 'bac' (веса реформы Bac для 1ère/Tle)
-    customSpeCodes: [],      // массив кодов предметов, вручную помеченных как SPÉ
     selectedPeriodCode: "",  // активный триместр/семестр
+    apiVersion: "4.96.3",    // актуальная версия API ÉcoleDirecte
     autoLogin: true
   };
 
