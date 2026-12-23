@@ -121,6 +121,10 @@
   function showAuthScreen() {
     document.getElementById("auth-screen").classList.remove("hidden");
     document.getElementById("app-shell").classList.add("hidden");
+    document.getElementById("auth-step-welcome")?.classList.remove("hidden");
+    document.getElementById("auth-step-login")?.classList.add("hidden");
+    document.getElementById("twofa-box")?.classList.add("hidden");
+    document.getElementById("login-form")?.classList.remove("hidden");
   }
 
   function showAppShell(account) {
@@ -964,14 +968,27 @@
 
   // --- Инициализация событий ---
   function bindEvents() {
+    document.getElementById("auth-go-login-btn")?.addEventListener("click", () => {
+      document.getElementById("auth-step-welcome")?.classList.add("hidden");
+      document.getElementById("auth-step-login")?.classList.remove("hidden");
+    });
+
+    document.getElementById("auth-back-btn")?.addEventListener("click", () => {
+      document.getElementById("auth-step-login")?.classList.add("hidden");
+      document.getElementById("auth-step-welcome")?.classList.remove("hidden");
+    });
+
     document.getElementById("login-form")?.addEventListener("submit", handleLoginSubmit);
 
-    document.getElementById("toggle-password-btn")?.addEventListener("click", e => {
+    document.getElementById("toggle-password-btn")?.addEventListener("click", () => {
       const input = document.getElementById("login-password");
+      const iconOff = document.getElementById("eye-icon-off");
+      const iconOn = document.getElementById("eye-icon-on");
       if (!input) return;
-      const isHidden = input.type === "password";
-      input.type = isHidden ? "text" : "password";
-      e.currentTarget.textContent = isHidden ? "Masquer" : "Voir";
+      const show = input.type === "password";
+      input.type = show ? "text" : "password";
+      iconOff?.classList.toggle("hidden", show);
+      iconOn?.classList.toggle("hidden", !show);
     });
 
     document.getElementById("twofa-cancel-btn")?.addEventListener("click", () => {
@@ -1180,6 +1197,20 @@
         openModals.forEach(m => m.classList.add("hidden"));
         return;
       }
+
+      const authScreen = document.getElementById("auth-screen");
+      const loginStep = document.getElementById("auth-step-login");
+      if (
+        authScreen &&
+        !authScreen.classList.contains("hidden") &&
+        loginStep &&
+        !loginStep.classList.contains("hidden")
+      ) {
+        loginStep.classList.add("hidden");
+        document.getElementById("auth-step-welcome")?.classList.remove("hidden");
+        return;
+      }
+
       if (state.activeTab !== "home") {
         switchTab("home");
       } else {
