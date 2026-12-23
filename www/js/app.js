@@ -79,24 +79,6 @@
     el._timer = setTimeout(() => el.classList.add("hidden"), duration);
   }
 
-  // --- Темы ---
-  function applyTheme(themeName) {
-    const valid = ["amoled", "sakura", "tactical", "mono"];
-    const chosen = valid.includes(themeName) ? themeName : "amoled";
-    document.documentElement.setAttribute("data-theme", chosen);
-
-    const metaTheme = document.querySelector('meta[name="theme-color"]');
-    if (metaTheme) {
-      metaTheme.setAttribute("content", chosen === "sakura" ? "#fff8fa" : "#000000");
-    }
-
-    const sel = document.getElementById("theme-select");
-    if (sel) sel.value = chosen;
-
-    Storage.updateSettings({ theme: chosen });
-    if (state.gradesData) renderTrajectoryChart();
-  }
-
   // --- Навигация и модалки ---
   function switchTab(tabName) {
     state.activeTab = tabName;
@@ -163,7 +145,7 @@
 
     errorBox.classList.add("hidden");
     btn.disabled = true;
-    btn.textContent = "Connexion...";
+    btn.classList.add("is-loading");
 
     try {
       const loginPromise = EDClient.login(username, password, false);
@@ -207,7 +189,7 @@
       errorBox.classList.remove("hidden");
     } finally {
       btn.disabled = false;
-      btn.textContent = "Se connecter";
+      btn.classList.remove("is-loading");
     }
   }
 
@@ -363,7 +345,7 @@
       const diffDays = daysUntil(next.date);
       dsBanner.classList.remove("hidden");
       document.getElementById("home-ds-countdown").textContent =
-        diffDays === 0 ? "Aujourd'hui !" : diffDays === 1 ? "Demain" : `Dans ${diffDays} j.`;
+        diffDays === 0 ? "Aujourd'hui" : diffDays === 1 ? "Demain" : `Dans ${diffDays} j.`;
 
       const cleanTitle =
         next.title && next.title.trim().toLowerCase() !== next.subject.trim().toLowerCase()
@@ -489,7 +471,7 @@
         .map(h => `
           <div class="compact-row">
             <div class="compact-row-main">
-              <div class="compact-row-title">${h.isDs ? "🔴 " : ""}${escapeHtml(h.subject)}</div>
+              <div class="compact-row-title">${h.isDs ? "DS · " : ""}${escapeHtml(h.subject)}</div>
               <div class="compact-row-sub">${escapeHtml(h.content || h.title)}</div>
             </div>
             <span class="badge badge-neutral">${formatDateFr(h.date)}</span>
@@ -510,12 +492,6 @@
     const { subjects, grades } = getActivePeriodData();
     const opts = getMathOptions();
     const summary = GradeMath.computePeriodSummary(subjects, grades, opts);
-
-    // Скрываем переключатель ED/Bac и подсказку звёздочек
-    const weightWrap = document.getElementById("weight-mode-wrap");
-    if (weightWrap) weightWrap.classList.add("hidden");
-    const speHint = document.getElementById("spe-hint-text");
-    if (speHint) speHint.classList.add("hidden");
 
     // Сводная полоска под селектором
     const stripParts = [];
@@ -551,13 +527,13 @@
       // Подпредметы (например, Physique и SVT внутри Enseignement Scientifique)
       const subsHtml =
         Array.isArray(s.subBreakdown) && s.subBreakdown.length > 0
-          ? `<div style="margin-top:8px;padding-top:6px;border-top:1px dashed var(--border);display:flex;flex-direction:column;gap:4px;">
+          ? `<div class="subject-subs">
               ${s.subBreakdown
                 .map(
                   sub => `
-                  <div style="display:flex;justify-content:space-between;align-items:center;font-size:0.82rem;color:var(--muted);">
-                    <span>↳ ${escapeHtml(sub.name)} (${sub.count} note${sub.count > 1 ? "s" : ""})</span>
-                    <strong style="color:var(--text);">${sub.average !== null ? sub.average.toFixed(2) : "—"}</strong>
+                  <div class="subject-sub-row">
+                    <span>${escapeHtml(sub.name)} (${sub.count} note${sub.count > 1 ? "s" : ""})</span>
+                    <strong>${sub.average !== null ? sub.average.toFixed(2) : "—"}</strong>
                   </div>
                 `
                 )
@@ -566,8 +542,8 @@
           : "";
 
       return `
-        <div class="subject-item" style="flex-direction:column;align-items:stretch;">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+        <div class="subject-item subject-item-col">
+          <div class="subject-main-row">
             <div class="subject-left">
               <div class="subject-name-row">
                 <span class="subject-name">${escapeHtml(s.name)}</span>
@@ -600,8 +576,8 @@
             ? `<span class="badge badge-accent">Moy. ${summary.speAverage.toFixed(2)}</span>`
             : "";
         groupedHtml += `
-          <div style="display:flex;justify-content:space-between;align-items:center;margin:4px 0 8px;">
-            <span style="font-size:0.78rem;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--accent);">Spécialités</span>
+          <div class="subject-group-header">
+            <span class="subject-group-title is-accent">Spécialités</span>
             ${speAvgBadge}
           </div>
           ${speSubjects.map(renderSubjectCard).join("")}
@@ -614,8 +590,8 @@
             ? `<span class="badge badge-neutral">Moy. ${summary.troncCommunAverage.toFixed(2)}</span>`
             : "";
         groupedHtml += `
-          <div style="display:flex;justify-content:space-between;align-items:center;margin:16px 0 8px;">
-            <span style="font-size:0.78rem;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--muted);">Tronc commun</span>
+          <div class="subject-group-header is-secondary">
+            <span class="subject-group-title">Tronc commun</span>
             ${tcAvgBadge}
           </div>
           ${tcSubjects.map(renderSubjectCard).join("")}
@@ -680,9 +656,9 @@
     ctx.scale(dpr, dpr);
 
     const styles = getComputedStyle(document.documentElement);
-    const colorAccent = styles.getPropertyValue("--accent").trim() || "#7c5cff";
-    const colorMuted = styles.getPropertyValue("--muted").trim() || "#848299";
-    const colorBorder = styles.getPropertyValue("--border").trim() || "#1f1f2b";
+    const colorAccent = styles.getPropertyValue("--accent").trim() || "#8b5cf6";
+    const colorMuted = styles.getPropertyValue("--muted").trim() || "#828294";
+    const colorBorder = styles.getPropertyValue("--border").trim() || "rgba(255,255,255,0.08)";
 
     ctx.clearRect(0, 0, width, height);
 
@@ -731,7 +707,7 @@
     }
 
     ctx.strokeStyle = colorAccent;
-    ctx.lineWidth = 2.5;
+    ctx.lineWidth = 2;
     ctx.lineJoin = "round";
     ctx.beginPath();
 
@@ -750,7 +726,7 @@
     ctx.fillStyle = colorAccent;
     coords.forEach(c => {
       ctx.beginPath();
-      ctx.arc(c.x, c.y, 3.2, 0, Math.PI * 2);
+      ctx.arc(c.x, c.y, 2.8, 0, Math.PI * 2);
       ctx.fill();
     });
   }
@@ -827,7 +803,7 @@
           .map(
             f => `
             <button type="button" class="file-chip" data-dl-id="${escapeHtml(f.id)}" data-dl-type="${escapeHtml(f.type)}" data-dl-name="${escapeHtml(f.name)}">
-              📎 ${escapeHtml(f.name)}
+              ${escapeHtml(f.name)}
             </button>
           `
           )
@@ -850,7 +826,7 @@
             : "";
 
         const deleteBtn = item.isManual
-          ? `<button type="button" class="link-btn" data-del-mds="${item.id}" style="color:var(--danger)">Supprimer</button>`
+          ? `<button type="button" class="link-btn hw-delete-btn" data-del-mds="${item.id}">Supprimer</button>`
           : "";
 
         return `
@@ -865,13 +841,13 @@
               />
               <div class="hw-body">
                 <div class="hw-header-row">
-                  <span class="hw-subject">${item.isDs ? "🔴 DS • " : ""}${escapeHtml(item.subject)}</span>
+                  <span class="hw-subject">${item.isDs ? "DS · " : ""}${escapeHtml(item.subject)}</span>
                   <span class="hw-date">${formatDateFr(item.date, true)}</span>
                 </div>
                 <div class="hw-content">${escapeHtml(item.content || item.title)}</div>
                 ${filesHtml ? `<div class="hw-files">${filesHtml}</div>` : ""}
                 ${checklistHtml}
-                ${deleteBtn ? `<div style="margin-top:6px;text-align:right">${deleteBtn}</div>` : ""}
+                ${deleteBtn ? `<div class="hw-delete-row">${deleteBtn}</div>` : ""}
               </div>
             </div>
           </article>
@@ -936,7 +912,7 @@
           const h = Math.floor(gapMins / 60);
           const m = gapMins % 60;
           const gapStr = h > 0 ? `${h}h${m > 0 ? String(m).padStart(2, "0") : ""}` : `${m} min`;
-          html += `<div class="gap-pill">• Pause / Permanence (${gapStr}) •</div>`;
+          html += `<div class="gap-pill">Pause / Permanence (${gapStr})</div>`;
         }
       }
 
@@ -988,11 +964,16 @@
 
   // --- Инициализация событий ---
   function bindEvents() {
-    document.getElementById("theme-select")?.addEventListener("change", e => {
-      applyTheme(e.target.value);
+    document.getElementById("login-form")?.addEventListener("submit", handleLoginSubmit);
+
+    document.getElementById("toggle-password-btn")?.addEventListener("click", e => {
+      const input = document.getElementById("login-password");
+      if (!input) return;
+      const isHidden = input.type === "password";
+      input.type = isHidden ? "text" : "password";
+      e.currentTarget.textContent = isHidden ? "Masquer" : "Voir";
     });
 
-    document.getElementById("login-form")?.addEventListener("submit", handleLoginSubmit);
     document.getElementById("twofa-cancel-btn")?.addEventListener("click", () => {
       document.getElementById("twofa-box").classList.add("hidden");
       document.getElementById("login-form").classList.remove("hidden");
@@ -1089,7 +1070,7 @@
       const box = document.getElementById("sniper-result-box");
       box.classList.remove("hidden");
       if (res.isAlreadyReached) {
-        box.textContent = "Objectif déjà atteint !";
+        box.textContent = "Objectif déjà atteint.";
       } else if (!res.possible) {
         box.textContent = `Impossible en un seul devoir (il faudrait ${res.neededGrade}/20).`;
       } else {
@@ -1209,8 +1190,6 @@
 
   // --- Старт приложения ---
   async function init() {
-    const settings = Storage.getSettings();
-    applyTheme(settings.theme);
     bindEvents();
 
     state.ttWeekMonday = getMondayIso();
