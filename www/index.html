@@ -13,63 +13,85 @@
 <body>
   <!-- ==================== ЭКРАН ВХОДА (AUTH) ==================== -->
   <section id="auth-screen" class="auth-screen">
-    <div class="auth-card">
-      <div class="auth-logo">
-        <span class="logo-dot"></span>
+  <!-- Живой фон (чистый CSS, 0 лагов на телефоне) -->
+  <div class="auth-bg" aria-hidden="true">
+    <div class="auth-orb auth-orb-1"></div>
+    <div class="auth-orb auth-orb-2"></div>
+    <div class="auth-grid"></div>
+  </div>
+
+  <div class="auth-container">
+    <header class="auth-brand">
+      <div class="auth-mark" aria-hidden="true">
+        <span>DZ</span>
+      </div>
+      <div class="auth-brand-text">
         <h1>DirecteZero</h1>
+        <p>Client ÉcoleDirecte rapide &amp; local</p>
       </div>
-      <p class="auth-subtitle">
-        Client ÉcoleDirecte rapide, hors-ligne et sans bruit.
-      </p>
+    </header>
 
-      <!-- Форма логина -->
-      <form id="login-form" class="auth-form">
-        <div class="field">
-          <label for="login-username">Identifiant ÉcoleDirecte</label>
-          <input
-            type="text"
-            id="login-username"
-            autocomplete="username"
-            placeholder="prenom.nom"
-            required
-          />
-        </div>
+    <form id="login-form" class="auth-form" autocomplete="on">
+      <div id="login-error" class="error-box hidden"></div>
 
-        <div class="field">
-          <label for="login-password">Mot de passe</label>
+      <div class="auth-field">
+        <label for="login-username">Identifiant</label>
+        <input
+          id="login-username"
+          type="text"
+          name="username"
+          placeholder="Nom d'utilisateur"
+          autocomplete="username"
+          autocapitalize="none"
+          spellcheck="false"
+          required
+        />
+      </div>
+
+      <div class="auth-field">
+        <label for="login-password">Mot de passe</label>
+        <div class="password-wrap">
           <input
-            type="password"
             id="login-password"
-            autocomplete="current-password"
+            type="password"
+            name="password"
             placeholder="••••••••"
+            autocomplete="current-password"
             required
           />
+          <button
+            type="button"
+            id="toggle-password-btn"
+            class="password-toggle"
+            aria-label="Afficher le mot de passe"
+          >
+            Voir
+          </button>
         </div>
-
-        <div id="login-error" class="error-box hidden"></div>
-
-        <button type="submit" id="login-btn" class="btn btn-primary btn-block">
-          Se connecter
-        </button>
-      </form>
-
-      <!-- Блок 2FA QCM (показывается только при коде 250) -->
-      <div id="twofa-box" class="twofa-box hidden">
-        <div class="badge badge-warn">Vérification de sécurité (2FA)</div>
-        <p id="twofa-question" class="twofa-question"></p>
-        <div id="twofa-options" class="twofa-options"></div>
-        <button type="button" id="twofa-cancel-btn" class="btn btn-ghost btn-block">
-          Annuler
-        </button>
       </div>
 
-      <div class="auth-footer">
-        <button type="button" class="link-btn" data-open-about>
-          À propos &amp; Confidentialité
-        </button>
-      </div>
+      <button id="login-btn" type="submit" class="btn-auth-submit">
+        <span class="btn-auth-label">Se connecter</span>
+        <span class="btn-auth-spinner" aria-hidden="true"></span>
+      </button>
+    </form>
+
+    <!-- Блок 2FA -->
+    <div id="twofa-box" class="auth-twofa hidden">
+      <div class="twofa-badge">Vérification 2FA</div>
+      <p id="twofa-question" class="twofa-question"></p>
+      <div id="twofa-options" class="twofa-options"></div>
+      <button id="twofa-cancel-btn" type="button" class="link-btn auth-cancel-link">
+        ← Changer d'identifiant
+      </button>
     </div>
-  </section>
+
+    <footer class="auth-footer">
+      <span class="auth-trust">Stockage 100% local sur l'appareil</span>
+      <button type="button" class="link-btn" data-open-about>À propos</button>
+    </footer>
+  </div>
+</section>
 
   <!-- ==================== ОСНОВНОЕ ПРИЛОЖЕНИЕ ==================== -->
   <div id="app-shell" class="app-shell hidden">
@@ -84,13 +106,6 @@
       </div>
 
       <div class="topbar-actions">
-        <select id="theme-select" class="theme-select" aria-label="Thème">
-          <option value="amoled">AMOLED</option>
-          <option value="sakura">Sakura</option>
-          <option value="tactical">Tactical</option>
-          <option value="mono">Mono</option>
-        </select>
-
         <button type="button" id="sync-btn" class="icon-btn" title="Synchroniser" aria-label="Synchroniser">
           <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M21 12a9 9 0 0 1-15 6.7L3 16" />
@@ -181,15 +196,10 @@
 
       <!-- ==================== ВКЛАДКА 2: NOTES ==================== -->
       <section id="tab-grades" class="tab-view">
-        <!-- Панель управления: выбор периода и режима весов -->
+        <!-- Панель управления: выбор периода -->
         <div class="card controls-card">
           <div class="controls-row">
             <select id="period-select" class="select-input" aria-label="Période"></select>
-
-            <div id="weight-mode-wrap" class="segmented hidden" title="Mode de calcul des coefficients">
-              <button type="button" class="seg-btn active" data-weight="ed">Coef ED</button>
-              <button type="button" class="seg-btn" data-weight="bac">Coef Bac</button>
-            </div>
           </div>
           <div id="grades-summary-strip" class="summary-strip"></div>
         </div>
@@ -251,7 +261,6 @@
         <div class="card">
           <div class="card-header">
             <h2>Moyennes par matière</h2>
-            <span id="spe-hint-text" class="muted-small hidden">Appuie sur ★ pour marquer une SPÉ</span>
           </div>
           <div id="subjects-list" class="subjects-list"></div>
         </div>
